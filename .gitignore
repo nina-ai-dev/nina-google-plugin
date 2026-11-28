@@ -1,2 +1,2 @@
-build/
+# the metis loops' own state; a package's build/ (its image) is tracked, as in nina-narratives
 .metis/
