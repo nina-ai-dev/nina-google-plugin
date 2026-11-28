@@ -3,7 +3,6 @@
 // project, the sign-in, the YouTube key) and her Google backends (her agenda on the calendar and tasks, the read
 // tools' lists and calendars, the albums and the Picker, YouTube's videos). It registers itself as
 // google-services; the deployment's binary links it, and it acts where the deployment lists the plugin.
-//
 package binding
 
 import (

@@ -6,11 +6,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nina-ai-dev/nina-google-plugin/google"
+	"github.com/nina-ai-dev/nina-google-plugin/youtube"
 	"github.com/nina-ai-dev/nina-live/agenda"
 	"github.com/nina-ai-dev/nina-live/creds"
 	"github.com/nina-ai-dev/nina-live/plugin"
-	"github.com/nina-ai-dev/nina-google-plugin/google"
-	"github.com/nina-ai-dev/nina-google-plugin/youtube"
 )
 
 // Config is the plugin's config (nina.yaml plugins: [{name: google-services, config: {…}}]); a deployment's
