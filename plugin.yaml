@@ -1,0 +1,15 @@
+# nina-google-plugin: Nina's Google Services plugin (nina-live docs/design/plugins.md). One Google integration,
+# its services by the person's choice (calendar, tasks, photos, YouTube, Gemini; not Gmail), OAuth ours, the
+# person's own project in Google's personal mode. Parts not yet here say where they live.
+name: google-services
+kind: full
+version: 0.1.0
+line: "Google: her agenda on the calendar and tasks, the person's photos, YouTube"
+domains: [agenda]               # domains/<pkg>; images in domains/images.golden
+composed_in: [devices, workspaces/live/domains]   # nina-narratives
+world: calendars, lists, albums (the agenda domain's handles for now)
+binding:                        # to move here with nina-live's registry
+  code: nina-live services/google (calendar, tasks, photos, picker), agenda/backend.go, youtube/, creds/,
+        cmd/nina-google-auth, cmd/nina-photos; nina-ha-integration cmd/nina/albums.go
+setup: [google]                 # nina-live setup/google.go, keys.go: services, client, APIs, sign-in, key
+cards: [nina-setup-card, photos]  # nina-ha-integration ha-ui/www/nina
