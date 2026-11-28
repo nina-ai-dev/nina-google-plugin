@@ -1,0 +1,19 @@
+# The binding's tests (level 2): binding/, google/, youtube/, the commands; nina-live from go.mod. No LLM, no keys.
+name: go
+on:
+  push:
+    branches: [main, 'ci-*']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version-file: go.mod}
+      - run: go vet ./...
+      - run: go test -race -count=1 ./...

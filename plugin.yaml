@@ -8,9 +8,9 @@ line: "Google: her agenda on the calendar and tasks, the person's photos, YouTub
 domains: [agenda]               # domains/<pkg>; images in domains/images.golden
 composed_in: [devices, workspaces/live/domains]   # nina-narratives
 world: calendars, lists, albums (the agenda domain's handles for now)
-binding:                        # to move here with nina-live's registry
-  code: nina-live services/google (calendar, tasks, photos, picker), agenda/backend.go, youtube/, creds/,
-        cmd/nina-google-auth, cmd/nina-photos; nina-ha-integration cmd/nina/albums.go
-setup: [google]                 # nina-live setup/google.go, keys.go: services, client, APIs, sign-in, key
+binding: binding/                # its Go part (package binding: it registers google-services; the deployment's binary
+                                #   links it: nina-ha-integration cmd/nina, the tablet's mobile/); google/ Google's APIs,
+                                #   youtube/, cmd/nina-google-auth and cmd/nina-photos (moved from nina-live, 2026-11-28)
+setup: [google, google_project, youtube]   # binding/: services, client, APIs, sign-in, key
 cards: [nina-setup-card, photos]  # the card types, nina-ha-integration ha-ui/www/nina (her presenter)
 web: web/cards.json             # her screens' Agenda tab, Home cards, videos and photos (nina-live docs/design/plugin-cards.md)

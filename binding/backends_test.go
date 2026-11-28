@@ -1,4 +1,4 @@
-package googleplugin
+package binding
 
 import (
 	"context"

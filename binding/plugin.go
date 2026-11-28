@@ -1,11 +1,10 @@
-// Package googleplugin is the Google Services plugin's Go part (nina-live docs/design/plugins.md, registry.md:
+// Package binding is the Google Services plugin's Go part (nina-live docs/design/plugins.md, registry.md:
 // step 3b): her Google integration in her guided setup (its services by the person's choice, the personal-mode
 // project, the sign-in, the YouTube key) and her Google backends (her agenda on the calendar and tasks, the read
 // tools' lists and calendars, the albums and the Picker, YouTube's videos). It registers itself as
 // google-services; the deployment's binary links it, and it acts where the deployment lists the plugin.
 //
-// Staged in nina-live, to move to nina-ai-dev/nina-google-plugin binding/ as it is.
-package googleplugin
+package binding
 
 import (
 	"context"
