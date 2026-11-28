@@ -21,8 +21,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ibnHatab/nina-live/creds"
-	"github.com/ibnHatab/nina-live/services/google"
+	"github.com/nina-ai-dev/nina-live/creds"
+	"github.com/nina-ai-dev/nina-live/services/google"
 )
 
 func expand(p string) string {
