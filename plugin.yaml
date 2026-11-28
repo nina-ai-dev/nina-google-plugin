@@ -12,4 +12,5 @@ binding:                        # to move here with nina-live's registry
   code: nina-live services/google (calendar, tasks, photos, picker), agenda/backend.go, youtube/, creds/,
         cmd/nina-google-auth, cmd/nina-photos; nina-ha-integration cmd/nina/albums.go
 setup: [google]                 # nina-live setup/google.go, keys.go: services, client, APIs, sign-in, key
-cards: [nina-setup-card, photos]  # nina-ha-integration ha-ui/www/nina
+cards: [nina-setup-card, photos]  # the card types, nina-ha-integration ha-ui/www/nina (her presenter)
+web: web/cards.json             # her screens' Agenda tab, Home cards, videos and photos (nina-live docs/design/plugin-cards.md)

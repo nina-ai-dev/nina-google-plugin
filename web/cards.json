@@ -1,0 +1,15 @@
+{
+  "plugin": "google-services",
+  "title": "Google",
+  "_doc": "Her screens' cards for Google (nina-live docs/design/plugin-cards.md): the Agenda tab, her Home page's agenda and the YouTube videos and photos stage, and which tools bring the Agenda up. Card types: her presenter's (nina-ha-integration ha-ui/www/nina: nina-domain-card, nina-media-card); modules lists any of this plugin's own.",
+  "modules": [],
+  "home": [
+    ["nina-domain-card", {"compact": true, "scene": "agenda", "focus": "90% 45%", "title": "Agenda", "icon": "mdi:calendar-heart", "view": "^(calendar|list|todo)", "empty": "Nothing in the calendar soon."}],
+    ["row", [["nina-media-card", {"show": "videos", "videos": {"playlist": "PLSh0S6uPqqgA"}}], ["nina-media-card", {"show": "photos", "photos": {"album": "Nina's gallery", "interval": 10}}]]]
+  ],
+  "pages": [
+    {"path": "agenda", "title": "Agenda", "icon": "mdi:calendar-heart", "cards": [
+      ["nina-domain-card", {"scene": "agenda", "title": "Agenda", "icon": "mdi:calendar-heart", "height": "584px", "view": "^(calendar|list|todo)", "empty": "Nothing in the calendar or the lists."}]]}
+  ],
+  "tools": {"home_agenda": "agenda", "calendar": "agenda", "lists": "agenda"}
+}
