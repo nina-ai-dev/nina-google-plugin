@@ -2,7 +2,7 @@ module github.com/nina-ai-dev/nina-google-plugin
 
 go 1.26.0
 
-require github.com/nina-ai-dev/nina-live v0.0.0-20261129231206-b09a0480692b
+require github.com/nina-ai-dev/nina-live v0.0.0-20261129231605-231fddf10a98
 
 require (
 	github.com/dustin/go-humanize v1.1.0 // indirect

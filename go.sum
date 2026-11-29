@@ -18,8 +18,8 @@ github.com/metis-lang-dev/metis-worlds/libs/semantic-world/go v0.0.0-20261129225
 github.com/metis-lang-dev/metis-worlds/libs/semantic-world/go v0.0.0-20261129225507-ba7617c7cad4/go.mod h1:CFKunGmiQQXrPqZeI/z7Fl+APW8fImg8ul/TU6al9+Q=
 github.com/ncruces/go-strftime v1.1.0 h1:vtPmPWMkb539RGV9WpWT9EwJGvrOCKvMNI4obWL47Hk=
 github.com/ncruces/go-strftime v1.1.0/go.mod h1:yVaq7iwCN09vHRrKBrrflXT0M9tTMG2KmZ9Fj7xeG/g=
-github.com/nina-ai-dev/nina-live v0.0.0-20261129231206-b09a0480692b h1:WzmYbHQvsKDuZng7gF5FGb/JZ+eOZXWLlH2b+/Jx2ZQ=
-github.com/nina-ai-dev/nina-live v0.0.0-20261129231206-b09a0480692b/go.mod h1:2s7TOQeb/GWQ68A3wLQV/pwTGlTxHOgvPad+rFnFU8Y=
+github.com/nina-ai-dev/nina-live v0.0.0-20261129231605-231fddf10a98 h1:MHL6wE31L6oDezPlQjSeDK290yOEZALzmMICXSc/NZM=
+github.com/nina-ai-dev/nina-live v0.0.0-20261129231605-231fddf10a98/go.mod h1:2s7TOQeb/GWQ68A3wLQV/pwTGlTxHOgvPad+rFnFU8Y=
 github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec h1:W09IVJc94icq4NjY3clb7Lk8O1qJ8BdBEF8z0ibU0rE=
 github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec/go.mod h1:qqbHyh8v60DhA7CoWK5oRCqLrMHRGoxYCSS9EjAz6Eo=
 github.com/rogpeppe/go-internal v1.16.0 h1:O9DK+vNMDVGLr2BeZqmpLeMjiMNkuXfcqntWbZV6S5g=
