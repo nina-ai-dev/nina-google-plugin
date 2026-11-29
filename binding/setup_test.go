@@ -167,8 +167,9 @@ func active(s *setup.Setup) map[string]any { a, _ := view(s)["active"].(map[stri
 func TestTheSunnyDay(t *testing.T) {
 	s, _, said := machine(t, "")
 	do(t, s, "setup_status", "")
-	// her settings page shows two: Google (not signed in on this machine) and setup.WhatsApp (not linked)
-	want := map[string]bool{"google": false, "whatsapp": false}
+	// her settings page shows Google (not signed in on this machine); WhatsApp is the communication plugin's since
+	// nina-live beb5880, not a step of her own setup
+	want := map[string]bool{"google": false}
 	if got := status(s); fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("status %v\nwant %v", got, want)
 	}
@@ -391,7 +392,7 @@ func TestChoosingServices(t *testing.T) {
 		t.Errorf("the Gemini key she has replaced: %q", b)
 	}
 	v := view(s) // the services with what is chosen; the hidden integrations not listed
-	if len(v["integrations"].([]any)) != 2 {
+	if len(v["integrations"].([]any)) != 1 { // Google (WhatsApp is the communication plugin's)
 		t.Errorf("listed: %v", v["integrations"])
 	}
 	on := map[string]bool{}
@@ -443,16 +444,6 @@ func TestSkipping(t *testing.T) {
 	}
 	if _, err := s.Action("setup_next", ""); err == nil {
 		t.Error("next after done")
-	}
-	do(t, s, "setup_add", "whatsapp")
-	if _, err := s.Action("setup_next", ""); err == nil {
-		t.Error("on before it is linked")
-	}
-	do(t, s, "setup_link", "")
-	do(t, s, "setup_check", "")
-	do(t, s, "setup_next", "")
-	if a := active(s); a["status"].(map[string]any)["ok"] != true {
-		t.Errorf("whatsapp linked: %v", a)
 	}
 	do(t, s, "setup_narrate", "off")
 	n := len(*said)
