@@ -186,15 +186,21 @@ func (l *lists) listLines(ctx context.Context) []plugin.Line {
 	}
 	var out []plugin.Line
 	for _, x := range ls {
-		items, err := l.g.Items(ctx, x.ID)
+		ts, err := l.g.Tasks(ctx, x.ID)
 		if err != nil {
 			continue
+		}
+		var items []string
+		its := []plugin.Item{} // her screens' numbered list (empty: the list is there, with nothing on it)
+		for _, k := range ts {
+			items = append(items, k.Title)
+			its = append(its, plugin.Item{Text: k.Title, At: k.Updated, Due: k.Due})
 		}
 		t := x.Title + ": empty"
 		if len(items) > 0 {
 			t = x.Title + ": " + strings.Join(items, ", ")
 		}
-		out = append(out, plugin.Line{Key: "list:" + x.ID, Text: t})
+		out = append(out, plugin.Line{Key: "list:" + x.ID, Text: t, Items: its})
 	}
 	return out
 }

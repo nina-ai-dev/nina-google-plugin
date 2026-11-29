@@ -168,7 +168,36 @@ func (c *Client) AddItem(ctx context.Context, id, summary, due, note string) err
 }
 
 type task struct {
-	ID, Title, Status, Due string
+	ID, Title, Status, Due, Updated string
+}
+
+// Task is an open task as her screens show it: its title, when it was put on the list or last changed, its due day.
+type Task struct {
+	Title   string
+	Updated time.Time
+	Due     string // YYYY-MM-DD, or ""
+}
+
+// Tasks: a list's open tasks in the list's own order, with their times.
+func (c *Client) Tasks(ctx context.Context, id string) ([]Task, error) {
+	list, err := c.listID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	ts, err := c.tasks(ctx, list)
+	if err != nil {
+		return nil, err
+	}
+	var out []Task
+	for _, t := range ts {
+		u, _ := time.Parse(time.RFC3339, t.Updated)
+		d := t.Due
+		if len(d) >= 10 {
+			d = d[:10]
+		}
+		out = append(out, Task{Title: t.Title, Updated: u, Due: d})
+	}
+	return out, nil
 }
 
 func (c *Client) tasks(ctx context.Context, list string) ([]task, error) {
