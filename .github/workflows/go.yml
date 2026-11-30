@@ -1,4 +1,6 @@
 # The binding's tests (level 2): binding/, google/, youtube/, the commands; nina-live from go.mod. No LLM, no keys.
+# nina-live's packages bind metis-agent's runtime (cgo: libmetis_rt), so metis-lang's runtime is built beside, at the
+# pin nina-live's own CI uses.
 name: go
 on:
   push:
@@ -7,13 +9,26 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+env:
+  PIN_METIS_LANG: e6b115099fc25d498d597e88fa3a482aa9136a48   # as nina-live's ci.yml
 jobs:
   test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with: {path: nina-google-plugin}
+      - uses: actions/checkout@v4
+        with: {repository: metis-lang-dev/metis-lang, ref: '${{ env.PIN_METIS_LANG }}', path: metis-lang}
       - uses: actions/setup-go@v5
-        with: {go-version-file: go.mod}
+        with: {go-version-file: nina-google-plugin/go.mod, cache-dependency-path: nina-google-plugin/go.sum}
+      - name: libmetis_rt (cmake)
+        run: |
+          cmake -S metis-lang/runtime -B metis-lang/runtime/build > /dev/null
+          cmake --build metis-lang/runtime/build --target metis_rt -j4 > /dev/null
+          echo "CGO_CFLAGS=-I$GITHUB_WORKSPACE/metis-lang/runtime/c" >> "$GITHUB_ENV"
+          echo "CGO_LDFLAGS=-L$GITHUB_WORKSPACE/metis-lang/runtime/build -Wl,-rpath,$GITHUB_WORKSPACE/metis-lang/runtime/build" >> "$GITHUB_ENV"
       - run: go vet ./...
+        working-directory: nina-google-plugin
       - run: go test -race -count=1 ./...
+        working-directory: nina-google-plugin
