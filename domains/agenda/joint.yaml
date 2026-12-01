@@ -10,8 +10,8 @@ steps:
   - {say: "nor may a guest add an event", ask: EVENT, as: guest, slots: {}, answer: turned_away, rule: none, ends: none, going: {}}
   - {say: "a guest may not remove; the agenda is never asked", ask: REMOVE, as: guest, slots: {list: shopping}, answer: turned_away, rule: none, ends: none, going: {}}
   - {say: "nor may a service", ask: REMOVE, as: service, slots: {list: shopping}, answer: turned_away, rule: none, ends: none, going: {}}
-  # KNOWN GAP, not decided: a removal cannot be taken back, so it is held. But nothing can doubt it, so it goes ahead
-  # with no question. If a person must say yes first, this step must change.
+  # A removal cannot be taken back, so it is held. Nothing can doubt it, and it needs no person's yes (the user's
+  # decision, 2026-12-01).
   - {say: "the owner's removal is held, nothing can speak against it, and it goes ahead", ask: REMOVE, as: owner, slots: {list: shopping}, answer: held, rule: "remove[L=shopping]", ends: done, going: {}}
   - {say: "the agenda's own rules still say what can be removed", ask: REMOVE, as: owner, slots: {calendar: nina_cal}, answer: held, rule: "remove_cal[L=nina_cal]", ends: refused, going: {}}
   - {say: "the host could not write it, after done", world: ["+failed(shopping)"]}
