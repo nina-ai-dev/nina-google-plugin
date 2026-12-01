@@ -14,4 +14,5 @@ concepts:
 offers:
   EVENT:  {deed: add, class: appointment}
   TODO:   {deed: add, class: entry}
-  REMOVE: {deed: remove, class: entry}
+  # a proposal of her own must say which item: no default list, and no empty one
+  REMOVE: {deed: remove, class: entry, takes: {summary: what}}
