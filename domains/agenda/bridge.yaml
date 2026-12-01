@@ -1,0 +1,17 @@
+# The agenda in Nina's ontology's terms (nina-narratives ontology/PORTING.md).
+# Nothing is noted: to add or remove is nothing that goes on, and a done verb may still fail at the host (failed).
+# Not here yet: what a calendar's events mean to her (coming, ahead): the world's register's to tell (RUNTIME 1.3).
+# KNOWN GAP: REMOVE is lasting, so it is held and weighed, but no rule of the ontology can doubt a removal. It always
+# goes ahead, and the hold stops nothing (ontology/test_holds.py lists every such deed).
+plugin: agenda
+domain: agenda
+ontology: nina_ontology 2
+
+concepts:
+  event: {match: exact, class: appointment, labels: {en: {pref: event, alt: [appointment]}, ro: {pref: eveniment, alt: [programare]}}}
+  item:  {match: exact, class: entry, labels: {en: {pref: item, alt: [to-do]}, ro: {pref: element}}}
+
+offers:
+  EVENT:  {deed: add, class: appointment}
+  TODO:   {deed: add, class: entry}
+  REMOVE: {deed: remove, class: entry}
