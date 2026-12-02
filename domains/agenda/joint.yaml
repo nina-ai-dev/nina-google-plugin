@@ -3,8 +3,6 @@
 steps:
   - {say: "the owner adds an item", ask: TODO, as: owner, slots: {list: shopping}, answer: go, rule: "todo[L=shopping]", ends: done, going: {}}
   - {say: "a service may add one too", ask: TODO, as: service, slots: {list: shopping}, answer: go, rule: "todo[L=shopping]", ends: done, going: {}}
-  - {say: "the host could not write the item after done", world: ["+failed(shopping)"]}
-  - {say: "the agenda reports the failed write without noting it", beat: true, rule: "write_failed[C=shopping]", going: {}}
   - {say: "a guest may not; the agenda is never asked", ask: TODO, as: guest, slots: {list: shopping}, answer: turned_away, rule: none, ends: none, going: {}}
   - {say: "an item is no event: a calendar takes none", ask: TODO, as: owner, slots: {calendar: nina_cal}, answer: go, rule: "todo_cal[L=nina_cal]", ends: refused, going: {}}
   - {say: "an event with no calendar said goes on hers", ask: EVENT, as: member, slots: {}, answer: go, rule: "event[C=nina_cal]", ends: done, going: {}}
@@ -12,5 +10,9 @@ steps:
   - {say: "nor may a guest add an event", ask: EVENT, as: guest, slots: {}, answer: turned_away, rule: none, ends: none, going: {}}
   - {say: "a guest may not remove; the agenda is never asked", ask: REMOVE, as: guest, slots: {list: shopping}, answer: turned_away, rule: none, ends: none, going: {}}
   - {say: "nor may a service", ask: REMOVE, as: service, slots: {list: shopping}, answer: turned_away, rule: none, ends: none, going: {}}
-  - {say: "the owner must confirm removing an item", ask: REMOVE, as: owner, slots: {list: shopping}, answer: doubt, rule: none, ends: none, going: {}}
-  - {say: "the owner must confirm removing a calendar event", ask: REMOVE, as: owner, slots: {calendar: nina_cal}, answer: doubt, rule: none, ends: none, going: {}}
+  # A removal cannot be taken back, so it is held. Nothing can doubt it, and it needs no person's yes (the user's
+  # decision, 2026-12-01).
+  - {say: "the owner's removal is held, nothing can speak against it, and it goes ahead", ask: REMOVE, as: owner, slots: {list: shopping}, answer: held, rule: "remove[L=shopping]", ends: done, going: {}}
+  - {say: "the agenda's own rules still say what can be removed", ask: REMOVE, as: owner, slots: {calendar: nina_cal}, answer: held, rule: "remove_cal[L=nina_cal]", ends: refused, going: {}}
+  - {say: "the host could not write it, after done", world: ["+failed(shopping)"]}
+  - {say: "so done is no proof, and she is told nothing", beat: true, rule: "write_failed[C=shopping]", going: {}}
