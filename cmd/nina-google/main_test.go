@@ -22,7 +22,9 @@ type fake struct {
 	added  []string
 }
 
-func (f *fake) Events(context.Context, string, time.Duration, int) ([]string, error) { return f.events, nil }
+func (f *fake) Events(context.Context, string, time.Duration, int) ([]string, error) {
+	return f.events, nil
+}
 func (f *fake) CreateEvent(_ context.Context, id, summary, start, end, note string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -126,8 +128,11 @@ func TestHerWorldHearsTheAgenda(t *testing.T) {
 		b, _ := io.ReadAll(r.Body)
 		var a struct{ Action, Arg string }
 		json.Unmarshal(b, &a)
-		var o struct{ Key, Line string }
+		var o struct{ Key, Line, Token string }
 		json.Unmarshal([]byte(a.Arg), &o)
+		if o.Token != "tok" {
+			t.Errorf("a line without its token: %s", a.Arg)
+		}
 		if a.Action != "observe" || r.URL.Path != "/api/do" {
 			t.Errorf("posted %s %s", r.URL.Path, b)
 		}
@@ -137,7 +142,7 @@ func TestHerWorldHearsTheAgenda(t *testing.T) {
 	}))
 	defer panel.Close()
 	s := &Server{Calendar: "primary", List: "@default"}
-	w := &World{Nina: panel.URL, S: s}
+	w := &World{Nina: panel.URL, S: s, Token: "tok"}
 
 	s.setAgenda(nil, "no Google sign-in yet")
 	w.Push(context.Background())

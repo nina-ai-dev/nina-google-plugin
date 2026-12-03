@@ -95,7 +95,7 @@ func main() {
 			}
 		}
 	}()
-	w := &World{Nina: strings.TrimRight(*nina, "/"), S: s}
+	w := &World{Nina: strings.TrimRight(*nina, "/"), S: s, Token: os.Getenv("NINA_PLUGIN_TOKEN")}
 	go func() {
 		time.Sleep(5 * time.Second) // her panel first
 		for {
@@ -350,9 +350,10 @@ func (s *Server) call(ctx context.Context, name string, args map[string]any) (st
 
 // World pushes the agenda's lines into her world (her panel's observe action): the next events and the open tasks.
 type World struct {
-	Nina string
-	S    *Server
-	HTTP *http.Client
+	Nina  string
+	S     *Server
+	HTTP  *http.Client
+	Token string // its own (NINA_PLUGIN_TOKEN): her panel takes a plugin's lines only with it
 }
 
 // Lines are what she is told now: key → line.
@@ -403,7 +404,7 @@ func (w *World) Push(ctx context.Context) {
 		hc = &http.Client{Timeout: 10 * time.Second}
 	}
 	for k, l := range w.Lines(ctx) {
-		arg, _ := json.Marshal(map[string]string{"key": k, "line": l})
+		arg, _ := json.Marshal(map[string]string{"key": k, "line": l, "token": w.Token})
 		body, _ := json.Marshal(map[string]string{"action": "observe", "arg": string(arg)})
 		resp, err := hc.Post(w.Nina+"/api/do", "application/json", bytes.NewReader(body))
 		if err != nil {
