@@ -1,0 +1,31 @@
+# A tag v*: the plugin's process binaries, attached to the tag's release. Nina's plugin store takes the one for its
+# machine (nina-live market: nina-google-<os>-<arch>, as plugin.yaml's process.exec). Static (CGO off): it runs in her
+# persona's container from the mounted store, whatever the container has.
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  binaries:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: test
+        run: CGO_ENABLED=0 go test ./cmd/nina-google ./google
+      - name: build
+        run: |
+          mkdir dist
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -ldflags "-s -w" -o dist/nina-google-linux-$arch ./cmd/nina-google
+          done
+          v=$(sed -n 's/^version: *//p' plugin.yaml)
+          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "plugin.yaml's version $v is not the tag $GITHUB_REF_NAME"; exit 1; }
+      - name: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --notes "nina-google, the plugin's own process (linux amd64, arm64)" || gh release upload "$GITHUB_REF_NAME" dist/* --clobber
