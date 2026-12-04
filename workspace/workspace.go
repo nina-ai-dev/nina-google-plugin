@@ -1,4 +1,4 @@
-// Package workspace is the person's Google Calendar and Tasks through Google's own MCP servers (the Workspace MCP
+// Package workspace is the person's Google Calendar, Tasks and Gmail through Google's own MCP servers (the Workspace MCP
 // servers, GA: calendarmcp.googleapis.com and tasksmcp.googleapis.com; the user, 2026-12-04: "Google MCP to all
 // services is our new foundation"). No REST call to Calendar or Tasks is made here: each read and write is one of
 // Google's MCP tools (list_events, create_event, list_task_lists, list_tasks, create_task, complete_task), called
@@ -39,10 +39,10 @@ type TokenSource interface {
 
 // Client is the person's Calendar and Tasks through Google's MCP servers.
 type Client struct {
-	Src                   TokenSource
-	HTTP                  *http.Client
-	CalendarURL, TasksURL string
-	Now                   func() time.Time
+	Src                             TokenSource
+	HTTP                            *http.Client
+	CalendarURL, TasksURL, GmailURL string
+	Now                             func() time.Time
 
 	mu       sync.Mutex
 	sessions map[string]string // server → Mcp-Session-Id ("" once initialized without one)
@@ -53,7 +53,7 @@ type Client struct {
 
 // New is a client of Google's servers with the person's tokens.
 func New(src TokenSource) *Client {
-	return &Client{Src: src, HTTP: &http.Client{Timeout: 30 * time.Second}, CalendarURL: CalendarURL, TasksURL: TasksURL, Now: time.Now}
+	return &Client{Src: src, HTTP: &http.Client{Timeout: 30 * time.Second}, CalendarURL: CalendarURL, TasksURL: TasksURL, GmailURL: GmailURL, Now: time.Now}
 }
 
 // Error is a tool's own error answer (isError): Google's words.
@@ -388,4 +388,105 @@ func (c *Client) RemoveItem(ctx context.Context, id, item string) error {
 		}
 	}
 	return errors.New("no " + fmt.Sprintf("%q", item) + " on it")
+}
+
+// ---- Gmail (gmailmcp.googleapis.com): her reading of the person's mail and her drafts. No sending: a draft is what
+// she writes, the person sends it (Gmail's send_message, reply and forward are not used here).
+
+// GmailURL is Gmail's MCP server.
+const GmailURL = "https://gmailmcp.googleapis.com/mcp/v1"
+
+// Mail is one message as she reads it.
+type Mail struct {
+	ID, ThreadID, From, To, Subject, Date, Snippet, Body string
+	Unread                                               bool
+}
+
+type gmailMessage struct {
+	ID, ThreadID, Sender, Subject, Date, Snippet, PlaintextBody string
+	ToRecipients, LabelIDs                                      []string
+	AddressDisplayNames                                         []struct{ Address, DisplayName string }
+}
+
+func (m gmailMessage) mail() Mail {
+	from := m.Sender
+	for _, a := range m.AddressDisplayNames {
+		if a.DisplayName != "" && strings.Contains(m.Sender, a.Address) {
+			from = a.DisplayName
+		}
+	}
+	unread := false
+	for _, l := range m.LabelIDs {
+		unread = unread || l == "UNREAD"
+	}
+	return Mail{ID: m.ID, ThreadID: m.ThreadID, From: from, To: strings.Join(m.ToRecipients, ", "), Subject: m.Subject, Date: m.Date,
+		Snippet: m.Snippet, Body: m.PlaintextBody, Unread: unread}
+}
+
+func (c *Client) gmail() string {
+	if c.GmailURL != "" {
+		return c.GmailURL
+	}
+	return GmailURL
+}
+
+// SearchMail: the threads a Gmail query finds (Gmail's syntax: "is:unread in:inbox", "from:x"), each its latest
+// message; and Gmail's estimate of how many match.
+func (c *Client) SearchMail(ctx context.Context, query string, n int) ([]Mail, int, error) {
+	var r struct {
+		Threads []struct {
+			ID       string
+			Messages []gmailMessage
+		}
+		ResultCountEstimate int
+	}
+	args := map[string]any{"pageSize": max(1, min(n, 50))}
+	if query != "" {
+		args["query"] = query
+	}
+	if err := c.Call(ctx, c.gmail(), "search_threads", args, &r); err != nil {
+		return nil, 0, err
+	}
+	var out []Mail
+	for _, t := range r.Threads {
+		if len(t.Messages) == 0 {
+			continue
+		}
+		m := t.Messages[len(t.Messages)-1].mail()
+		if m.ThreadID == "" {
+			m.ThreadID = t.ID
+		}
+		out = append(out, m)
+	}
+	return out, max(r.ResultCountEstimate, len(out)), nil
+}
+
+// Thread: a thread's messages in order, as plain text.
+func (c *Client) Thread(ctx context.Context, id string) ([]Mail, error) {
+	var r struct{ Messages []gmailMessage }
+	if err := c.Call(ctx, c.gmail(), "get_thread", map[string]any{"threadId": id, "messageFormat": "PLAIN_TEXT"}, &r); err != nil {
+		return nil, err
+	}
+	var out []Mail
+	for _, m := range r.Messages {
+		out = append(out, m.mail())
+	}
+	return out, nil
+}
+
+// Draft: a draft in the person's Gmail (a reply when replyTo is a message's id); its id.
+func (c *Client) Draft(ctx context.Context, to []string, subject, body, replyTo string) (string, error) {
+	args := map[string]any{"body": body}
+	if len(to) > 0 {
+		args["to"] = to
+	}
+	if subject != "" {
+		args["subject"] = subject
+	}
+	if replyTo != "" {
+		args["replyToMessageId"] = replyTo
+	}
+	var r struct{ ID string }
+	err := c.Call(ctx, c.gmail(), "create_draft", args, &r)
+	return r.ID, err
 }

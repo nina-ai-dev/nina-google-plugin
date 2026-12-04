@@ -50,6 +50,13 @@ type Agenda interface {
 	RemoveItem(ctx context.Context, id, item string) error
 }
 
+// Mailer is the person's Gmail as she reads it and drafts in it (workspace.Client; no sending: the person sends).
+type Mailer interface {
+	SearchMail(ctx context.Context, query string, n int) ([]workspace.Mail, int, error)
+	Thread(ctx context.Context, id string) ([]workspace.Mail, error)
+	Draft(ctx context.Context, to []string, subject, body, replyTo string) (string, error)
+}
+
 func env(k, d string) string {
 	if v := os.Getenv(k); v != "" {
 		return v
@@ -75,7 +82,24 @@ func main() {
 	flag.Parse()
 	log.SetFlags(log.Ltime)
 	tokPath := filepath.Join(expand(*data), "google-token.json")
+	var cfg map[string]any // its settings (her Settings' card): youtube_key, playlists, calendar, list
+	if c := os.Getenv("NINA_PLUGIN_CONFIG"); c != "" && c != "null" {
+		if err := json.Unmarshal([]byte(c), &cfg); err != nil {
+			log.Printf("its settings: %v", err)
+		}
+	}
+	if v, _ := cfg["calendar"].(string); v != "" {
+		*cal = v
+	}
+	if v, _ := cfg["list"].(string); v != "" {
+		*list = v
+	}
 	s := &Server{Calendar: *cal, List: *list}
+	if yt := youTube(cfg, filepath.Join(expand(*data), "youtube.key")); yt != nil && yt.Key != "" {
+		s.setMedia(yt, nil) // her screen's YouTube: its Data API with the key (no MCP server for it)
+	} else {
+		log.Print("no YouTube key (its settings' youtube_key, or youtube.key in its data folder): no videos on her screen")
+	}
 	load := func() {
 		b, err := os.ReadFile(tokPath)
 		if err != nil {
@@ -87,7 +111,9 @@ func main() {
 			s.setAgenda(nil, fmt.Sprintf("%s is not a sign-in file (nina-google-auth's)", tokPath))
 			return
 		}
-		s.setAgenda(workspace.New(google.New(t)), "") // Calendar and Tasks through Google's own MCP servers only
+		g := google.New(t)
+		s.setAgenda(workspace.New(g), "") // Calendar, Tasks and Gmail through Google's own MCP servers only
+		s.setMedia(nil, g)                // her albums' picker: Google Photos' own API (no MCP server for it)
 	}
 	load()
 	go func() {
@@ -116,6 +142,8 @@ type Server struct {
 	Calendar, List string
 	mu             sync.Mutex
 	ag             Agenda
+	videos         Videos // her screen's YouTube (media.go)
+	photos         Photos // her albums' picker
 	why            string // no agenda: why
 }
 
@@ -234,6 +262,78 @@ func (s *Server) tools() []tool {
 				}
 				return "removed: " + str(args, "title"), nil
 			}},
+		{"gmail_search", "The person's Gmail: the threads a Gmail search finds (Gmail's syntax, e.g. \"is:unread in:inbox\", " +
+			"\"from:anna newer_than:7d\"; default the inbox), newest first: who, subject, when, a line of it, the thread's id.",
+			props(nil, map[string]string{"query": "a Gmail search (default in:inbox)", "n": "how many (default 10, at most 25)"}),
+			func(ctx context.Context, a Agenda, args map[string]any) (string, error) {
+				m, ok := a.(Mailer)
+				if !ok {
+					return "", errors.New("no Gmail here")
+				}
+				n := 10
+				if v, ok := args["n"].(float64); ok {
+					n = int(v)
+				} else if d := str(args, "n"); d != "" {
+					fmt.Sscan(d, &n)
+				}
+				ms, est, err := m.SearchMail(ctx, or(str(args, "query"), "in:inbox"), max(1, min(n, 25)))
+				if err != nil || len(ms) == 0 {
+					return "no mail found", err
+				}
+				out := []string{fmt.Sprintf("%d found (about %d match)", len(ms), est)}
+				for _, x := range ms {
+					l := x.From + " · " + x.Subject + " · " + x.Date
+					if x.Unread {
+						l = "[unread] " + l
+					}
+					out = append(out, l+"\n  "+x.Snippet+"\n  thread "+x.ThreadID+", message "+x.ID)
+				}
+				return strings.Join(out, "\n"), nil
+			}},
+		{"gmail_read", "One Gmail thread, its messages in order as plain text (by the thread id gmail_search gave).",
+			props([]string{"thread"}, map[string]string{"thread": "the thread's id"}),
+			func(ctx context.Context, a Agenda, args map[string]any) (string, error) {
+				m, ok := a.(Mailer)
+				if !ok {
+					return "", errors.New("no Gmail here")
+				}
+				ms, err := m.Thread(ctx, str(args, "thread"))
+				if err != nil {
+					return "", err
+				}
+				var out []string
+				for _, x := range ms {
+					b := x.Body
+					if len(b) > 4000 {
+						b = b[:4000] + " …(cut)"
+					}
+					out = append(out, "From "+x.From+" to "+x.To+", "+x.Date+" (message "+x.ID+")\nSubject: "+x.Subject+"\n"+b)
+				}
+				return strings.Join(out, "\n\n---\n\n"), nil
+			}},
+		{"gmail_draft", "Write a draft in the person's Gmail (never sent: the person reads and sends it). A reply: reply_to is the " +
+			"message's id (gmail_read gives it). body: plain text, no Markdown.",
+			props([]string{"body"}, map[string]string{"to": "the recipients' addresses, comma separated (not needed for a reply)",
+				"subject": "the subject (not needed for a reply)", "body": "the text", "reply_to": "a message's id, to reply to it"}),
+			func(ctx context.Context, a Agenda, args map[string]any) (string, error) {
+				m, ok := a.(Mailer)
+				if !ok {
+					return "", errors.New("no Gmail here")
+				}
+				var to []string
+				for _, x := range strings.Split(str(args, "to"), ",") {
+					if x = strings.TrimSpace(x); x != "" {
+						to = append(to, x)
+					}
+				}
+				if len(to) == 0 && str(args, "reply_to") == "" {
+					return "", errors.New("to: who it is for, or reply_to: the message it answers")
+				}
+				if _, err := m.Draft(ctx, to, str(args, "subject"), str(args, "body"), str(args, "reply_to")); err != nil {
+					return "", err
+				}
+				return "drafted in Gmail (not sent: the person sends it from Gmail's Drafts)", nil
+			}},
 	}
 }
 
@@ -303,13 +403,13 @@ func (s *Server) handle(ctx context.Context, q rpc) (any, error) {
 	switch q.Method {
 	case "initialize":
 		return map[string]any{"protocolVersion": "2025-03-26", "capabilities": map[string]any{"tools": map[string]any{}},
-			"serverInfo": map[string]any{"name": "nina-google", "version": "0.3.0"}}, nil
+			"serverInfo": map[string]any{"name": "nina-google", "version": "0.4.0"}}, nil
 	case "ping":
 		return map[string]any{}, nil
 	case "tools/list":
 		// listed signed in or not: Nina takes them once, at her start; a call before the sign-in says it is missing
 		ts := []map[string]any{}
-		for _, t := range s.tools() {
+		for _, t := range append(s.tools(), s.mediaTools()...) {
 			ts = append(ts, map[string]any{"name": t.Name, "description": t.Description, "inputSchema": t.Schema})
 		}
 		return map[string]any{"tools": ts}, nil
@@ -328,6 +428,16 @@ func (s *Server) handle(ctx context.Context, q rpc) (any, error) {
 }
 
 func (s *Server) call(ctx context.Context, name string, args map[string]any) (string, bool) {
+	{
+		ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+		defer cancel()
+		if text, isErr, ok := s.callMedia(ctx, name, args); ok {
+			if isErr {
+				log.Print(text)
+			}
+			return text, isErr
+		}
+	}
 	a := s.agenda()
 	if a == nil {
 		s.mu.Lock()
@@ -395,6 +505,23 @@ func (w *World) Lines(ctx context.Context) map[string]string {
 			names = append(names, n)
 		}
 		out["google_tasks"] = fmt.Sprintf("tasks open (%d): %s", len(ts), strings.Join(names, "; "))
+	}
+	if m, ok := a.(Mailer); ok {
+		ms, est, err := m.SearchMail(ctx, "is:unread in:inbox", 5)
+		switch {
+		case err != nil && strings.Contains(err.Error(), "insufficient authentication scopes"):
+			out["google_mail"] = "mail: Gmail not in her Google sign-in yet"
+		case err != nil:
+			out["google_mail"] = "mail: not read (" + err.Error() + ")"
+		case len(ms) == 0:
+			out["google_mail"] = "mail: nothing unread in the inbox"
+		default:
+			var l []string
+			for _, x := range ms {
+				l = append(l, x.From+": "+x.Subject)
+			}
+			out["google_mail"] = fmt.Sprintf("mail: %d unread in the inbox; the newest: %s", est, strings.Join(l, "; "))
+		}
 	}
 	return out
 }

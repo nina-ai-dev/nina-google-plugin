@@ -146,3 +146,52 @@ func TestHerAgendaIsGooglesMCP(t *testing.T) {
 		t.Errorf("initialize %d times, want once per server", n)
 	}
 }
+
+// Her mail is Gmail's MCP tools: a search's latest message per thread with its sender's display name and unread mark,
+// a thread as plain text, a draft (never send_message). CONTROL: Gmail's own refusal (isError) is an error.
+func TestHerMailIsGmailsMCP(t *testing.T) {
+	gm, calls := fakeGoogle(t, false, func(tool string, a map[string]any) (any, bool) {
+		switch tool {
+		case "search_threads":
+			if a["query"] == "boom" {
+				return "Request had insufficient authentication scopes.", true
+			}
+			return map[string]any{"resultCountEstimate": 7, "threads": []any{map[string]any{"id": "t1", "messages": []any{
+				map[string]any{"id": "m1", "subject": "Dinner", "sender": "anna@x"},
+				map[string]any{"id": "m2", "subject": "Re: Dinner", "sender": "Anna <anna@x>", "snippet": "eight?", "labelIds": []any{"INBOX", "UNREAD"},
+					"addressDisplayNames": []any{map[string]any{"address": "anna@x", "displayName": "Anna"}}}}}}}, false
+		case "get_thread":
+			return map[string]any{"messages": []any{map[string]any{"id": "m1", "plaintextBody": "Dinner?"}, map[string]any{"id": "m2", "plaintextBody": "At eight?"}}}, false
+		case "create_draft":
+			return map[string]any{"id": "d1"}, false
+		}
+		return "no tool", true
+	})
+	c := New(tok("at"))
+	c.GmailURL = gm.URL
+	ctx := context.Background()
+	ms, est, err := c.SearchMail(ctx, "is:unread in:inbox", 5)
+	if err != nil || est != 7 || len(ms) != 1 || ms[0].ID != "m2" || ms[0].ThreadID != "t1" || ms[0].From != "Anna" || !ms[0].Unread {
+		t.Fatalf("search %+v %d %v", ms, est, err)
+	}
+	th, err := c.Thread(ctx, "t1")
+	if err != nil || len(th) != 2 || th[1].Body != "At eight?" {
+		t.Fatalf("thread %+v %v", th, err)
+	}
+	if id, err := c.Draft(ctx, nil, "", "Yes", "m2"); err != nil || id != "d1" {
+		t.Fatalf("draft %s %v", id, err)
+	}
+	if _, _, err := c.SearchMail(ctx, "boom", 5); err == nil {
+		t.Error("CONTROL: Gmail's refusal taken")
+	}
+	got := strings.Join(calls(), "\n")
+	for _, w := range []string{`search_threads {"pageSize":5,"query":"is:unread in:inbox"}`, `get_thread {"messageFormat":"PLAIN_TEXT","threadId":"t1"}`,
+		`create_draft {"body":"Yes","replyToMessageId":"m2"}`} {
+		if !strings.Contains(got, w) {
+			t.Errorf("Gmail not asked %s:\n%s", w, got)
+		}
+	}
+	if strings.Contains(got, "send_message") || strings.Contains(got, "reply ") || strings.Contains(got, "forward") {
+		t.Errorf("something sent:\n%s", got)
+	}
+}

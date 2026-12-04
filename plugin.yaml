@@ -3,8 +3,8 @@
 # person's own project in Google's personal mode. Parts not yet here say where they live.
 name: google-services
 kind: full
-version: 0.3.0
-line: "Google: her agenda on the calendar and tasks, the person's photos, YouTube"
+version: 0.4.0
+line: "Google: her Calendar, Tasks and Gmail (through Google's MCP servers), YouTube on her screen, photos into her albums"
 domains: [agenda]               # domains/<pkg>; images in domains/images.golden
 composed_in: [devices, workspaces/live/domains]   # nina-narratives
 world: calendars, lists, albums (the agenda domain's handles for now)
@@ -13,10 +13,18 @@ process:                        # its own process (cmd/nina-google; the user, 20
   mcp: true                     # her world's lines. Its release carries nina-google-<os>-<arch> (.github/workflows).
                                 # Google is reached only through Google's own Workspace MCP servers (package workspace:
                                 # calendarmcp, tasksmcp; the user, 2026-12-04: "Google MCP to all services is our new
-                                # foundation"); its sign-in: NINA_PLUGIN_DATA/google-token.json (nina-google-auth's file)
+                                # foundation"): Calendar, Tasks, Gmail (read, drafts; never sent). Its sign-in:
+                                # NINA_PLUGIN_DATA/google-token.json (nina-google-auth's file). Outside MCP, only what has no
+                                # MCP server: YouTube (its Data API key) and Google Photos' Picker (media: nina-live procmedia.go)
+  media: [videos, photos]
 binding: binding/                # its Go part (package binding: it registers google-services; the deployment's binary
                                 #   links it: nina-ha-integration cmd/nina, the tablet's mobile/); google/ Google's APIs,
                                 #   youtube/, cmd/nina-google-auth and cmd/nina-photos (moved from nina-live, 2026-11-28)
 setup: [google, google_project, youtube]   # binding/: services, client, APIs, sign-in, key
 cards: [nina-setup-card, photos]  # the card types, nina-ha-integration ha-ui/www/nina (her presenter)
+config:                         # her Settings' card for this plugin (strings; NINA_PLUGIN_CONFIG)
+  - {key: youtube_key, label: "YouTube's API key", kind: secret, help: "Google Cloud, Credentials: an API key restricted to the YouTube Data API v3"}
+  - {key: playlists, label: "Her playlists", kind: text, help: "her own by name, Name=ID, comma separated (unlisted ones too)"}
+  - {key: calendar, label: "The calendar", kind: text, help: "the calendar she reads and writes (default primary: your own)"}
+  - {key: list, label: "The task list", kind: text, help: "the task list she reads and writes, its title (default your first)"}
 web: web/cards.json             # her screens' Agenda tab, Home cards, videos and photos (nina-live docs/design/plugin-cards.md)

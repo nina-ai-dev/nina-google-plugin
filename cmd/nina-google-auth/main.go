@@ -37,7 +37,9 @@ import (
 
 const scopes = "https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/tasks " +
 	"https://www.googleapis.com/auth/photoslibrary.readonly.appcreateddata https://www.googleapis.com/auth/photoslibrary.appendonly " +
-	"https://www.googleapis.com/auth/photospicker.mediaitems.readonly"
+	"https://www.googleapis.com/auth/photospicker.mediaitems.readonly " +
+	// Gmail through its MCP server (the user, 2026-12-04): reading, and drafts (compose: never sent by her)
+	"https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.compose"
 
 func expand(p string) string {
 	if strings.HasPrefix(p, "~/") {
