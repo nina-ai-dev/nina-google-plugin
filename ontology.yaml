@@ -1,0 +1,138 @@
+ontology: google_workspace
+# Parent-scoped IDs. Each key is also qualified by account and provider.
+entities:
+  calendar: {key: calendar_id, class: record, fields: [summary, time_zone, access_role]}
+  event: {key: [calendar_id, event_id], class: appointment, fields: [summary, start, end, status, recurrence], links: {calendar: calendar, series: event, attendees: person}}
+  task_list: {key: list_id, class: record, fields: [title, updated]}
+  item: {key: [list_id, task_id], class: entry, fields: [title, notes, due, status, deleted], links: {list: task_list, parent: item}}
+  person: {key: resource_name, class: person, fields: [names, emails]}
+  thread: {key: thread_id, class: record}
+  message: {key: message_id, class: record, fields: [headers, body], links: {thread: thread, labels: label}}
+  label: {key: label_id, fields: [name, type]}
+  filter: {key: filter_id, fields: [criteria, action]}
+  draft: {key: draft_id, class: record, links: {message: message}}
+  drive: {key: drive_id, fields: [name]}
+  file: {key: file_id, class: record, fields: [name, mime_type, trashed], links: {drive: drive, parents: file}}
+  permission: {key: [file_id, permission_id], fields: [role, type], links: {file: file}}
+  revision: {key: [file_id, revision_id], links: {file: file}}
+  document: {key: file_id, class: record, fields: [content], links: {file: file}}
+  spreadsheet: {key: file_id, class: record, links: {file: file, sheets: sheet}}
+  sheet: {key: [file_id, sheet_id], fields: [title, grid_properties]}
+  presentation: {key: file_id, class: record, links: {file: file, pages: slide}}
+  slide: {key: [file_id, object_id], fields: [page_elements]}
+  space: {key: resource_name, fields: [display_name, space_type]}
+  chat_message: {key: resource_name, class: record, fields: [text, thread], links: {space: space, sender: person}}
+  membership: {key: resource_name, links: {space: space, member: person}}
+  notification_settings: {key: [space_name, user], links: {space: space}}
+  comment: {key: [file_id, comment_id], class: record, fields: [content, resolved], links: {file: file}}
+  comment_reply: {key: [file_id, comment_id, reply_id], class: record, links: {parent: comment}}
+  search_result: {key: source_resource_name, fields: [product, snippet]}
+operations:
+  gmail.get_draft: {entity: draft, effect: read}
+  gmail.get_message: {entity: message, effect: read}
+  gmail.get_thread: {entity: thread, effect: read}
+  gmail.list_drafts: {entity: draft, effect: read}
+  gmail.list_filters: {entity: filter, effect: read}
+  gmail.list_labels: {entity: label, effect: read}
+  gmail.search_threads: {entity: thread, effect: read}
+  gmail.apply_sensitive_message_label: {entity: message, effect: write}
+  gmail.apply_sensitive_thread_label: {entity: thread, effect: write}
+  gmail.create_draft: {entity: draft, effect: write}
+  gmail.create_filter: {entity: filter, effect: write}
+  gmail.create_label: {entity: label, effect: write}
+  gmail.forward: {entity: message, effect: write}
+  gmail.label_message: {entity: message, effect: write}
+  gmail.label_thread: {entity: thread, effect: write}
+  gmail.mark_message_spam: {entity: message, effect: write}
+  gmail.mark_thread_spam: {entity: thread, effect: write}
+  gmail.reply: {entity: message, effect: write}
+  gmail.send_message: {entity: message, effect: write}
+  gmail.trash_message: {entity: message, effect: write}
+  gmail.trash_thread: {entity: thread, effect: write}
+  gmail.unlabel_message: {entity: message, effect: write}
+  gmail.unlabel_thread: {entity: thread, effect: write}
+  gmail.unmark_message_spam: {entity: message, effect: write}
+  gmail.unmark_thread_spam: {entity: thread, effect: write}
+  gmail.untrash_message: {entity: message, effect: write}
+  gmail.untrash_thread: {entity: thread, effect: write}
+  gmail.update_draft: {entity: draft, effect: write}
+  gmail.update_label: {entity: label, effect: write}
+  gmail.update_message_labels: {entity: message, effect: write}
+  drive.download_file_content: {entity: file, effect: read}
+  drive.get_file_metadata: {entity: file, effect: read}
+  drive.get_file_permissions: {entity: permission, effect: read}
+  drive.get_shared_drive_metadata: {entity: drive, effect: read}
+  drive.list_file_revisions: {entity: revision, effect: read}
+  drive.list_recent_files: {entity: file, effect: read}
+  drive.list_shared_drives: {entity: drive, effect: read}
+  drive.read_file_content: {entity: file, effect: read}
+  drive.search_files: {entity: file, effect: read}
+  drive.copy_file: {entity: file, effect: write}
+  drive.create_file: {entity: file, effect: write}
+  drive.request_access: {entity: file, effect: write}
+  drive.trash_file: {entity: file, effect: write}
+  drive.update_file: {entity: file, effect: write}
+  drive.upload_file_revision: {entity: revision, effect: write}
+  docs.read_doc: {entity: document, effect: read}
+  docs.update_doc: {entity: document, effect: write}
+  sheets.get_spreadsheet: {entity: spreadsheet, effect: read}
+  sheets.get_values: {entity: sheet, effect: read}
+  sheets.append_values: {entity: sheet, effect: write}
+  sheets.batch_clear_values: {entity: sheet, effect: write}
+  sheets.copy_sheet_to_another_spreadsheet: {entity: sheet, effect: write}
+  sheets.insert_dimension: {entity: sheet, effect: write}
+  sheets.update_formulas: {entity: sheet, effect: write}
+  sheets.update_spreadsheet: {entity: spreadsheet, effect: write}
+  sheets.update_values: {entity: sheet, effect: write}
+  slides.read_presentation: {entity: presentation, effect: read}
+  slides.read_slide_page: {entity: slide, effect: read}
+  slides.read_slide_page_thumbnail: {entity: slide, effect: read}
+  slides.update_presentation: {entity: presentation, effect: write}
+  calendar.get_event: {entity: event, effect: read}
+  calendar.list_calendars: {entity: calendar, effect: read}
+  calendar.list_events: {entity: event, effect: read}
+  calendar.search_events: {entity: event, effect: read}
+  calendar.suggest_time: {entity: calendar, effect: read}
+  calendar.create_event: {entity: event, effect: write}
+  calendar.delete_event: {entity: event, effect: write}
+  calendar.respond_to_event: {entity: event, effect: write}
+  calendar.update_event: {entity: event, effect: write}
+  chat.get_notification_settings: {entity: notification_settings, effect: read}
+  chat.list_memberships: {entity: membership, effect: read}
+  chat.list_messages: {entity: chat_message, effect: read}
+  chat.search_conversations: {entity: space, effect: read}
+  chat.search_messages: {entity: chat_message, effect: read}
+  chat.mark_as_read: {entity: space, effect: write}
+  chat.mark_as_unread: {entity: space, effect: write}
+  chat.send_message: {entity: chat_message, effect: write}
+  chat.update_notification_settings: {entity: notification_settings, effect: write}
+  tasks.get_task: {entity: item, effect: read}
+  tasks.list_task_lists: {entity: task_list, effect: read}
+  tasks.list_tasks: {entity: item, effect: read}
+  tasks.complete_task: {entity: item, effect: write}
+  tasks.create_task: {entity: item, effect: write}
+  tasks.delete_task: {entity: item, effect: write}
+  tasks.uncomplete_task: {entity: item, effect: write}
+  tasks.undelete_task: {entity: item, effect: write}
+  tasks.update_task: {entity: item, effect: write}
+  people_api.get_user_profile: {entity: person, effect: read}
+  people_api.search_contacts: {entity: person, effect: read}
+  people_api.search_directory_people: {entity: person, effect: read}
+  drive.add_comment_reply: {entity: comment_reply, effect: write}
+  drive.resolve_comment_thread: {entity: comment, effect: write}
+  drive.share_file: {entity: permission, effect: write}
+  workspace.search_corpus: {entity: search_result, effect: read, availability: preview}
+# The process exposes a subset of provider operations. Scope is resolved from the
+# authenticated plugin instance; model arguments cannot select another account.
+scope: authenticated_google_account
+callbacks:
+  google_calendar_events: {operation: calendar.list_events, target: calendar_id, receipt: event_page}
+  google_calendar_add: {operation: calendar.create_event, target: calendar_id, receipt: created_event}
+  google_tasks: {operation: tasks.list_tasks, target: list_id, receipt: task_page}
+  google_task_lists: {operation: tasks.list_task_lists, target: account, receipt: list_page}
+  google_task_add: {operation: tasks.create_task, target: list_id, receipt: created_task}
+  google_task_remove: {operation: tasks.complete_task, target: [list_id, task_id], receipt: provider_ack}
+  google_search: {operation: workspace.search_corpus, target: account, receipt: search_results}
+  gmail_search: {operation: gmail.search_threads, target: account, receipt: thread_page}
+  gmail_read: {operation: gmail.get_thread, target: thread_id, receipt: thread}
+  gmail_draft: {operation: gmail.create_draft, target: account, receipt: draft_id}
