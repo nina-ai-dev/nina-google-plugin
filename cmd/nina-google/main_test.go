@@ -79,7 +79,7 @@ func toolNames(r map[string]any) []string {
 	return n
 }
 
-// Her tasks get the nine tools signed in or not (she takes them once, at her start); signed in, a call reaches Google
+// Her tasks get the ten tools signed in or not (she takes them once, at her start); signed in, a call reaches Google
 // with the person's calendar and times as Google takes them. CONTROL: not signed in, a call says why, and nothing
 // reaches Google.
 func TestHerTasksGetGoogleOnlyWhenSignedIn(t *testing.T) {
@@ -90,8 +90,8 @@ func TestHerTasksGetGoogleOnlyWhenSignedIn(t *testing.T) {
 	if r := rpcCall(t, srv.URL, "initialize", map[string]any{}); r["serverInfo"] == nil {
 		t.Fatalf("initialize: %v", r)
 	}
-	if n := toolNames(rpcCall(t, srv.URL, "tools/list", nil)); len(n) != 9 {
-		t.Errorf("not signed in, tools %v, want the nine", n)
+	if n := toolNames(rpcCall(t, srv.URL, "tools/list", nil)); len(n) != 10 {
+		t.Errorf("not signed in, tools %v, want the ten", n)
 	}
 	r := rpcCall(t, srv.URL, "tools/call", map[string]any{"name": "google_tasks"})
 	if r["isError"] != true || !strings.Contains(r["content"].([]any)[0].(map[string]any)["text"].(string), "sign-in") {
@@ -101,8 +101,8 @@ func TestHerTasksGetGoogleOnlyWhenSignedIn(t *testing.T) {
 	f := &fake{}
 	s.setAgenda(f, "")
 	n := toolNames(rpcCall(t, srv.URL, "tools/list", nil))
-	if len(n) != 9 {
-		t.Fatalf("tools %v, want 9", n)
+	if len(n) != 10 {
+		t.Fatalf("tools %v, want 10", n)
 	}
 	r = rpcCall(t, srv.URL, "tools/call", map[string]any{"name": "google_calendar_add",
 		"arguments": map[string]any{"summary": "Dentist", "start": "2026-12-05 10:00", "end": "2026-12-05 11:00"}})
@@ -217,7 +217,9 @@ type ytFake struct{}
 func (ytFake) Search(_ context.Context, w string, n int) ([]youtube.Video, error) {
 	return []youtube.Video{{ID: "v1", Title: w, Channel: "C"}}, nil
 }
-func (ytFake) Playlist(_ context.Context, name string) (string, string, error) { return "PL1", name, nil }
+func (ytFake) Playlist(_ context.Context, name string) (string, string, error) {
+	return "PL1", name, nil
+}
 
 type photoFake struct{ copied []string }
 
@@ -264,5 +266,26 @@ func TestHerScreensMediaForNina(t *testing.T) {
 	}
 	if yt := youTube(map[string]any{"youtube_key": "k", "playlists": "Claudia=PLx, Jazz = PLy"}, "/none"); yt.Key != "k" || yt.Playlists["Jazz"] != "PLy" {
 		t.Errorf("its settings: %+v", yt)
+	}
+}
+
+type searchFake struct{ fake }
+
+func (*searchFake) Search(_ context.Context, q string) ([]workspace.Found, error) {
+	return []workspace.Found{{Kind: "mail", Title: "Walks", Who: "Anna", Snippet: "June", ID: "t1"}, {Kind: "file", Title: "Walks.docx", URL: "https://drive/f1"}}, nil
+}
+
+// Her tasks' one search across the person's Google: each found thing a line, a mail's thread to read further.
+// CONTROL: without Workspace search (an agenda only) it says so.
+func TestHerTasksSearchAllOfGoogle(t *testing.T) {
+	s := &Server{}
+	s.setAgenda(&searchFake{}, "")
+	txt, e := s.call(context.Background(), "google_search", map[string]any{"query": "walks"})
+	if e || !strings.Contains(txt, "mail: Walks · Anna\n  June\n  thread t1") || !strings.Contains(txt, "file: Walks.docx\n  https://drive/f1") {
+		t.Errorf("%s", txt)
+	}
+	s.setAgenda(&fake{}, "")
+	if txt, e := s.call(context.Background(), "google_search", map[string]any{"query": "walks"}); !e || !strings.Contains(txt, "no Workspace search") {
+		t.Errorf("CONTROL: %s", txt)
 	}
 }

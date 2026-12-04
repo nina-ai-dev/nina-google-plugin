@@ -50,6 +50,11 @@ type Agenda interface {
 	RemoveItem(ctx context.Context, id, item string) error
 }
 
+// Searcher is Workspace search: one search across the person's Gmail, Drive, Calendar and Chat (workspace.Client).
+type Searcher interface {
+	Search(ctx context.Context, query string) ([]workspace.Found, error)
+}
+
 // Mailer is the person's Gmail as she reads it and drafts in it (workspace.Client; no sending: the person sends).
 type Mailer interface {
 	SearchMail(ctx context.Context, query string, n int) ([]workspace.Mail, int, error)
@@ -262,6 +267,48 @@ func (s *Server) tools() []tool {
 				}
 				return "removed: " + str(args, "title"), nil
 			}},
+		{"google_search", "Search everything of the person's at once: Gmail, Drive, Calendar and Chat (Google's Workspace search). " +
+			"First when the person asks where or what something was and names no one place; then gmail_read for a mail's thread.",
+			props([]string{"query"}, map[string]string{"query": "the words, as the person would search (\"photography walks in june\")"}),
+			func(ctx context.Context, a Agenda, args map[string]any) (string, error) {
+				w, ok := a.(Searcher)
+				if !ok {
+					return "", errors.New("no Workspace search here")
+				}
+				fs, err := w.Search(ctx, str(args, "query"))
+				if err != nil || len(fs) == 0 {
+					return "nothing found", err
+				}
+				var out []string
+				for i, f := range fs {
+					if i == 15 {
+						out = append(out, fmt.Sprintf("and %d more", len(fs)-15))
+						break
+					}
+					l := f.Kind + ": " + f.Title
+					if f.Who != "" {
+						l += " · " + f.Who
+					}
+					if f.When != "" {
+						l += " · " + f.When
+					}
+					sn := f.Snippet
+					if len(sn) > 300 {
+						sn = sn[:300] + "…"
+					}
+					if sn != "" {
+						l += "\n  " + sn
+					}
+					if f.Kind == "mail" && f.ID != "" {
+						l += "\n  thread " + f.ID
+					}
+					if f.URL != "" {
+						l += "\n  " + f.URL
+					}
+					out = append(out, l)
+				}
+				return strings.Join(out, "\n"), nil
+			}},
 		{"gmail_search", "The person's Gmail: the threads a Gmail search finds (Gmail's syntax, e.g. \"is:unread in:inbox\", " +
 			"\"from:anna newer_than:7d\"; default the inbox), newest first: who, subject, when, a line of it, the thread's id.",
 			props(nil, map[string]string{"query": "a Gmail search (default in:inbox)", "n": "how many (default 10, at most 25)"}),
@@ -403,7 +450,7 @@ func (s *Server) handle(ctx context.Context, q rpc) (any, error) {
 	switch q.Method {
 	case "initialize":
 		return map[string]any{"protocolVersion": "2025-03-26", "capabilities": map[string]any{"tools": map[string]any{}},
-			"serverInfo": map[string]any{"name": "nina-google", "version": "0.4.0"}}, nil
+			"serverInfo": map[string]any{"name": "nina-google", "version": "0.5.0"}}, nil
 	case "ping":
 		return map[string]any{}, nil
 	case "tools/list":

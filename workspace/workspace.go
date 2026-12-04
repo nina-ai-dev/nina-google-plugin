@@ -42,6 +42,7 @@ type Client struct {
 	Src                             TokenSource
 	HTTP                            *http.Client
 	CalendarURL, TasksURL, GmailURL string
+	SearchURL                       string
 	Now                             func() time.Time
 
 	mu       sync.Mutex
@@ -489,4 +490,88 @@ func (c *Client) Draft(ctx context.Context, to []string, subject, body, replyTo 
 	var r struct{ ID string }
 	err := c.Call(ctx, c.gmail(), "create_draft", args, &r)
 	return r.ID, err
+}
+
+// ---- Workspace search (workspacemcp.googleapis.com, Google's Developer Preview): one search across the person's
+// Gmail, Drive, Calendar and Chat (the user, 2026-12-04: "the most important to be integrated as a tool"). A product
+// whose scope the sign-in lacks is left out of the results by Google.
+
+// SearchURL is Workspace search's MCP server.
+const SearchURL = "https://workspacemcp.googleapis.com/mcp/v1"
+
+// Found is one result of a Workspace search.
+type Found struct {
+	Kind                           string // mail, file, event, chat
+	Title, Who, When, Snippet, URL string
+	ID                             string // a mail's thread, a file's, an event's
+}
+
+type dateOrTime struct{ Date, DateTime string }
+
+func (d dateOrTime) String() string {
+	if d.DateTime != "" {
+		return d.DateTime
+	}
+	return d.Date
+}
+
+// Search: what Workspace search finds for the words, as Google ranks it.
+func (c *Client) Search(ctx context.Context, query string) ([]Found, error) {
+	var r struct {
+		Items []struct {
+			GmailResult *struct {
+				Thread struct {
+					ThreadID string
+					Messages []struct{ MessageID, Sender, Subject, Snippet, ViewURL string }
+				}
+			}
+			DriveResult *struct {
+				ItemID, Title, MimeType, ContentSnippet, ViewURL string
+			}
+			CalendarResult *struct {
+				EventID, Title, Location, Description, ViewURL string
+				Start                                          dateOrTime
+			}
+			ChatResult *struct {
+				Messages []struct {
+					PlaintextBody, CreateTime, ViewURL string
+					Sender                             struct{ DisplayName, Email string }
+				}
+			}
+		}
+	}
+	u := c.SearchURL
+	if u == "" {
+		u = SearchURL
+	}
+	if err := c.Call(ctx, u, "search_corpus", map[string]any{"query": query}, &r); err != nil {
+		return nil, err
+	}
+	var out []Found
+	for _, it := range r.Items {
+		switch {
+		case it.GmailResult != nil && len(it.GmailResult.Thread.Messages) > 0:
+			ms := it.GmailResult.Thread.Messages
+			m := ms[len(ms)-1]
+			out = append(out, Found{Kind: "mail", Title: m.Subject, Who: m.Sender, Snippet: m.Snippet, URL: m.ViewURL, ID: it.GmailResult.Thread.ThreadID})
+		case it.DriveResult != nil:
+			d := it.DriveResult
+			out = append(out, Found{Kind: "file", Title: d.Title, Snippet: d.ContentSnippet, URL: d.ViewURL, ID: d.ItemID})
+		case it.CalendarResult != nil:
+			e := it.CalendarResult
+			s := e.Location
+			if e.Description != "" {
+				s = strings.TrimSpace(s + " " + e.Description)
+			}
+			out = append(out, Found{Kind: "event", Title: e.Title, When: e.Start.String(), Snippet: s, URL: e.ViewURL, ID: e.EventID})
+		case it.ChatResult != nil && len(it.ChatResult.Messages) > 0:
+			m := it.ChatResult.Messages[len(it.ChatResult.Messages)-1]
+			who := m.Sender.DisplayName
+			if who == "" {
+				who = m.Sender.Email
+			}
+			out = append(out, Found{Kind: "chat", Who: who, When: m.CreateTime, Snippet: m.PlaintextBody, URL: m.ViewURL})
+		}
+	}
+	return out, nil
 }

@@ -195,3 +195,47 @@ func TestHerMailIsGmailsMCP(t *testing.T) {
 		t.Errorf("something sent:\n%s", got)
 	}
 }
+
+// Workspace search is Google's search_corpus: each kind of result (a mail's thread, a file, an event, a chat
+// message) read in her terms, Google's order kept. CONTROL: the server's refusal is an error.
+func TestHerSearchIsWorkspaceSearch(t *testing.T) {
+	srv, calls := fakeGoogle(t, false, func(tool string, a map[string]any) (any, bool) {
+		if tool != "search_corpus" {
+			return "no tool", true
+		}
+		if a["query"] == "boom" {
+			return "The caller does not have permission", true
+		}
+		return map[string]any{"items": []any{
+			map[string]any{"gmailResult": map[string]any{"thread": map[string]any{"threadId": "t1", "messages": []any{
+				map[string]any{"messageId": "m1", "sender": "anna@x", "subject": "Walks", "snippet": "June, the hills"}}}}},
+			map[string]any{"driveResult": map[string]any{"itemId": "f1", "title": "Walks.docx", "contentSnippet": "route", "viewUrl": "https://drive/f1"}},
+			map[string]any{"calendarResult": map[string]any{"eventId": "e1", "title": "Photo walk", "location": "Hills", "start": map[string]any{"dateTime": "2027-06-05T09:00:00+03:00"}}},
+			map[string]any{"chatResult": map[string]any{"messages": []any{map[string]any{"plaintextBody": "bring a lens", "sender": map[string]any{"displayName": "Dan"}}}}},
+		}}, false
+	})
+	c := New(tok("at"))
+	c.SearchURL = srv.URL
+	fs, err := c.Search(context.Background(), "photography walks in june")
+	if err != nil || len(fs) != 4 {
+		t.Fatalf("%+v %v", fs, err)
+	}
+	if f := fs[0]; f.Kind != "mail" || f.Title != "Walks" || f.Who != "anna@x" || f.ID != "t1" {
+		t.Errorf("mail %+v", f)
+	}
+	if f := fs[1]; f.Kind != "file" || f.URL != "https://drive/f1" {
+		t.Errorf("file %+v", f)
+	}
+	if f := fs[2]; f.Kind != "event" || f.When != "2027-06-05T09:00:00+03:00" || f.Snippet != "Hills" {
+		t.Errorf("event %+v", f)
+	}
+	if f := fs[3]; f.Kind != "chat" || f.Who != "Dan" || f.Snippet != "bring a lens" {
+		t.Errorf("chat %+v", f)
+	}
+	if _, err := c.Search(context.Background(), "boom"); err == nil {
+		t.Error("CONTROL: a refusal taken")
+	}
+	if !strings.Contains(strings.Join(calls(), "\n"), `search_corpus {"query":"photography walks in june"}`) {
+		t.Errorf("not asked: %v", calls())
+	}
+}

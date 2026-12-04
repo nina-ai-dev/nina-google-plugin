@@ -3,8 +3,8 @@
 # person's own project in Google's personal mode. Parts not yet here say where they live.
 name: google-services
 kind: full
-version: 0.4.0
-line: "Google: her Calendar, Tasks and Gmail (through Google's MCP servers), YouTube on her screen, photos into her albums"
+version: 0.5.0
+line: "Google: one search across your Gmail, Drive, Calendar and Chat; her Calendar, Tasks and Gmail (through Google's MCP servers), YouTube on her screen, photos into her albums"
 domains: [agenda]               # domains/<pkg>; images in domains/images.golden
 composed_in: [devices, workspaces/live/domains]   # nina-narratives
 world: calendars, lists, albums (the agenda domain's handles for now)
@@ -13,7 +13,8 @@ process:                        # its own process (cmd/nina-google; the user, 20
   mcp: true                     # her world's lines. Its release carries nina-google-<os>-<arch> (.github/workflows).
                                 # Google is reached only through Google's own Workspace MCP servers (package workspace:
                                 # calendarmcp, tasksmcp; the user, 2026-12-04: "Google MCP to all services is our new
-                                # foundation"): Calendar, Tasks, Gmail (read, drafts; never sent). Its sign-in:
+                                # foundation"): Workspace search (Gmail, Drive, Calendar, Chat at once), Calendar, Tasks,
+                                # Gmail (read, drafts; never sent). Its sign-in:
                                 # NINA_PLUGIN_DATA/google-token.json (nina-google-auth's file). Outside MCP, only what has no
                                 # MCP server: YouTube (its Data API key) and Google Photos' Picker (media: nina-live procmedia.go)
   media: [videos, photos]
