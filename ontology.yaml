@@ -122,3 +122,17 @@ operations:
   drive.resolve_comment_thread: {entity: comment, effect: write}
   drive.share_file: {entity: permission, effect: write}
   workspace.search_corpus: {entity: search_result, effect: read, availability: preview}
+# The process exposes a subset of provider operations. Scope is resolved from the
+# authenticated plugin instance; model arguments cannot select another account.
+scope: authenticated_google_account
+callbacks:
+  google_calendar_events: {operation: calendar.list_events, target: calendar_id, receipt: event_page}
+  google_calendar_add: {operation: calendar.create_event, target: calendar_id, receipt: created_event}
+  google_tasks: {operation: tasks.list_tasks, target: list_id, receipt: task_page}
+  google_task_lists: {operation: tasks.list_task_lists, target: account, receipt: list_page}
+  google_task_add: {operation: tasks.create_task, target: list_id, receipt: created_task}
+  google_task_remove: {operation: tasks.complete_task, target: [list_id, task_id], receipt: provider_ack}
+  google_search: {operation: workspace.search_corpus, target: account, receipt: search_results}
+  gmail_search: {operation: gmail.search_threads, target: account, receipt: thread_page}
+  gmail_read: {operation: gmail.get_thread, target: thread_id, receipt: thread}
+  gmail_draft: {operation: gmail.create_draft, target: account, receipt: draft_id}

@@ -15,4 +15,4 @@ offers:
   EVENT:  {operation: calendar.create_event, entity: event, deed: add, class: appointment}
   TODO:   {operation: tasks.create_task, entity: item, deed: add, class: entry}
   # a proposal of her own must say which item: no default list, and no empty one
-  REMOVE: {operation: tasks.delete_task, entity: item, deed: remove, class: entry, takes: {summary: what}}
+  REMOVE: {operation: tasks.complete_task, entity: item, deed: remove, class: entry, takes: {summary: what}}
