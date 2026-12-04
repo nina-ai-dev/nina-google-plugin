@@ -148,7 +148,8 @@ func TestHerAgendaIsGooglesMCP(t *testing.T) {
 }
 
 // Her mail is Gmail's MCP tools: a search's latest message per thread with its sender's display name and unread mark,
-// a thread as plain text, a draft (never send_message). CONTROL: Gmail's own refusal (isError) is an error.
+// a thread as plain text, a draft (never send_message). Its count comes as a string, as Gmail's MCP sends it (Pascal,
+// 2026-12-05: "cannot unmarshal string into ... ResultCountEstimate of type int"). CONTROL: Gmail's own refusal (isError) is an error.
 func TestHerMailIsGmailsMCP(t *testing.T) {
 	gm, calls := fakeGoogle(t, false, func(tool string, a map[string]any) (any, bool) {
 		switch tool {
@@ -156,7 +157,7 @@ func TestHerMailIsGmailsMCP(t *testing.T) {
 			if a["query"] == "boom" {
 				return "Request had insufficient authentication scopes.", true
 			}
-			return map[string]any{"resultCountEstimate": 7, "threads": []any{map[string]any{"id": "t1", "messages": []any{
+			return map[string]any{"resultCountEstimate": "7", "threads": []any{map[string]any{"id": "t1", "messages": []any{
 				map[string]any{"id": "m1", "subject": "Dinner", "sender": "anna@x"},
 				map[string]any{"id": "m2", "subject": "Re: Dinner", "sender": "Anna <anna@x>", "snippet": "eight?", "labelIds": []any{"INBOX", "UNREAD"},
 					"addressDisplayNames": []any{map[string]any{"address": "anna@x", "displayName": "Anna"}}}}}}}, false

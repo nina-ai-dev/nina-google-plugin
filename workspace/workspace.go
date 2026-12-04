@@ -439,7 +439,7 @@ func (c *Client) SearchMail(ctx context.Context, query string, n int) ([]Mail, i
 			ID       string
 			Messages []gmailMessage
 		}
-		ResultCountEstimate int
+		ResultCountEstimate json.Number // Gmail's MCP sends it as a string ("201"), a number elsewhere: either is read
 	}
 	args := map[string]any{"pageSize": max(1, min(n, 50))}
 	if query != "" {
@@ -459,7 +459,8 @@ func (c *Client) SearchMail(ctx context.Context, query string, n int) ([]Mail, i
 		}
 		out = append(out, m)
 	}
-	return out, max(r.ResultCountEstimate, len(out)), nil
+	est, _ := r.ResultCountEstimate.Int64()
+	return out, max(int(est), len(out)), nil
 }
 
 // Thread: a thread's messages in order, as plain text.

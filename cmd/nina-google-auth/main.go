@@ -90,6 +90,13 @@ func main() {
 		redirect = fmt.Sprintf("http://localhost:%d/", *port)
 		fmt.Printf("A Web client: %s must be one of its authorized redirect URIs (Google Cloud console, the client's page).\n\n", redirect)
 	}
+	// a client file made from pasted ids (her settings' Google step) has no endpoints: Google's own
+	if c.AuthURI == "" {
+		c.AuthURI = "https://accounts.google.com/o/oauth2/v2/auth"
+	}
+	if c.TokenURI == "" {
+		c.TokenURI = "https://oauth2.googleapis.com/token"
+	}
 	sb := make([]byte, 16)
 	rand.Read(sb)
 	state := hex.EncodeToString(sb)
