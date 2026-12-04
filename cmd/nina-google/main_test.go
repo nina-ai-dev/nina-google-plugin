@@ -79,7 +79,7 @@ func toolNames(r map[string]any) []string {
 	return n
 }
 
-// Her tasks get the ten tools signed in or not (she takes them once, at her start); signed in, a call reaches Google
+// Her tasks get the seven tools signed in or not (Gmail is her mail skill's now: nina_mail_*, never her tasks') (she takes them once, at her start); signed in, a call reaches Google
 // with the person's calendar and times as Google takes them. CONTROL: not signed in, a call says why, and nothing
 // reaches Google.
 func TestHerTasksGetGoogleOnlyWhenSignedIn(t *testing.T) {
@@ -90,8 +90,8 @@ func TestHerTasksGetGoogleOnlyWhenSignedIn(t *testing.T) {
 	if r := rpcCall(t, srv.URL, "initialize", map[string]any{}); r["serverInfo"] == nil {
 		t.Fatalf("initialize: %v", r)
 	}
-	if n := toolNames(rpcCall(t, srv.URL, "tools/list", nil)); len(n) != 10 {
-		t.Errorf("not signed in, tools %v, want the ten", n)
+	if n := toolNames(rpcCall(t, srv.URL, "tools/list", nil)); len(n) != 7 {
+		t.Errorf("not signed in, tools %v, want the seven", n)
 	}
 	r := rpcCall(t, srv.URL, "tools/call", map[string]any{"name": "google_tasks"})
 	if r["isError"] != true || !strings.Contains(r["content"].([]any)[0].(map[string]any)["text"].(string), "sign-in") {
@@ -101,8 +101,8 @@ func TestHerTasksGetGoogleOnlyWhenSignedIn(t *testing.T) {
 	f := &fake{}
 	s.setAgenda(f, "")
 	n := toolNames(rpcCall(t, srv.URL, "tools/list", nil))
-	if len(n) != 10 {
-		t.Fatalf("tools %v, want 10", n)
+	if len(n) != 7 {
+		t.Fatalf("tools %v, want 7", n)
 	}
 	r = rpcCall(t, srv.URL, "tools/call", map[string]any{"name": "google_calendar_add",
 		"arguments": map[string]any{"summary": "Dentist", "start": "2026-12-05 10:00", "end": "2026-12-05 11:00"}})
@@ -187,16 +187,16 @@ func TestHerMailIsReadAndDraftedNeverSent(t *testing.T) {
 	f := &mailFake{}
 	s := &Server{Calendar: "primary", List: "@default"}
 	s.setAgenda(f, "")
-	if txt, e := s.call(context.Background(), "gmail_search", map[string]any{"query": "is:unread"}); e || !strings.Contains(txt, "[unread] Anna · Dinner") || !strings.Contains(txt, "thread t1, message m2") {
+	if txt, e := s.call(context.Background(), "nina_mail_search", map[string]any{"query": "is:unread"}); e || !strings.Contains(txt, "[unread] Anna · Dinner") || !strings.Contains(txt, "thread t1, message m2") {
 		t.Errorf("search: %s", txt)
 	}
-	if txt, e := s.call(context.Background(), "gmail_read", map[string]any{"thread": "t1"}); e || !strings.Contains(txt, "At eight? t1") {
+	if txt, e := s.call(context.Background(), "nina_mail_read", map[string]any{"thread": "t1"}); e || !strings.Contains(txt, "At eight? t1") {
 		t.Errorf("read: %s", txt)
 	}
-	if txt, e := s.call(context.Background(), "gmail_draft", map[string]any{"body": "Yes!", "reply_to": "m2"}); e || !strings.Contains(txt, "not sent") {
+	if txt, e := s.call(context.Background(), "nina_mail_draft", map[string]any{"body": "Yes!", "reply_to": "m2"}); e || !strings.Contains(txt, "not sent") {
 		t.Errorf("draft: %s", txt)
 	}
-	if txt, e := s.call(context.Background(), "gmail_draft", map[string]any{"body": "to whom?"}); !e {
+	if txt, e := s.call(context.Background(), "nina_mail_draft", map[string]any{"body": "to whom?"}); !e {
 		t.Errorf("CONTROL: a draft for no one: %s", txt)
 	}
 	if strings.Join(f.drafts, ";") != "||Yes!|m2" {
@@ -207,7 +207,7 @@ func TestHerMailIsReadAndDraftedNeverSent(t *testing.T) {
 	}
 	s2 := &Server{}
 	s2.setAgenda(&fake{}, "")
-	if txt, e := s2.call(context.Background(), "gmail_search", nil); !e || !strings.Contains(txt, "no Gmail") {
+	if txt, e := s2.call(context.Background(), "nina_mail_search", nil); !e || !strings.Contains(txt, "no Gmail") {
 		t.Errorf("CONTROL: no Gmail: %s", txt)
 	}
 }
@@ -287,5 +287,32 @@ func TestHerTasksSearchAllOfGoogle(t *testing.T) {
 	s.setAgenda(&fake{}, "")
 	if txt, e := s.call(context.Background(), "google_search", map[string]any{"query": "walks"}); !e || !strings.Contains(txt, "no Workspace search") {
 		t.Errorf("CONTROL: %s", txt)
+	}
+}
+
+// Her agenda skill's tools: the lists and calendar named, a list's items, the events, and the writes her rules decided.
+func TestHerAgendaSkillTools(t *testing.T) {
+	f := &fake{events: []string{"Mon 10:00 dentist"}, tasks: []google.Task{{Title: "milk"}}}
+	s := &Server{Calendar: "primary"}
+	s.setAgenda(f, "")
+	ctx := context.Background()
+	for _, c := range []struct {
+		tool string
+		args map[string]any
+		want string
+	}{
+		{"nina_agenda_names", nil, `"Calendars":[{"ID":"primary","Name":"Google Calendar"}],"Lists":[{"ID":"a","Name":"My Tasks"}]`},
+		{"nina_agenda_items", map[string]any{"id": "a"}, `{"Items":["milk"]}`},
+		{"nina_agenda_events", map[string]any{"id": "primary", "days": 3.0}, `{"Events":["Mon 10:00 dentist"]}`},
+		{"nina_agenda_add", map[string]any{"id": "a", "summary": "bread"}, `{}`},
+		{"nina_agenda_remove", map[string]any{"id": "a", "item": "milk"}, `{}`},
+		{"nina_agenda_event", map[string]any{"id": "primary", "summary": "dentist", "start": "2026-12-07 10:00:00", "end": "2026-12-07 11:00:00"}, `{}`},
+	} {
+		if txt, isErr := s.call(ctx, c.tool, c.args); isErr || !strings.Contains(txt, c.want) {
+			t.Errorf("%s: %v %s", c.tool, isErr, txt)
+		}
+	}
+	if got := strings.Join(f.added, "|"); got != "task a bread |removed a milk|event primary dentist 2026-12-07 10:00:00 2026-12-07 11:00:00" {
+		t.Errorf("writes %q", got)
 	}
 }

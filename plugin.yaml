@@ -18,6 +18,12 @@ process:                        # its own process (cmd/nina-google; the user, 20
                                 # NINA_PLUGIN_DATA/google-token.json (nina-google-auth's file). Outside MCP, only what has no
                                 # MCP server: YouTube (its Data API key) and Google Photos' Picker (media: nina-live procmedia.go)
   media: [videos, photos]
+provides:                       # Nina's skills it provides (nina-narratives methodology/SKILLS-AND-PROVIDERS.md; nina-live
+                                # app/skills.go): her own nina_* tools on its MCP server, never her tasks'
+  agenda:                       # her agenda domain's backend and her read tools' lists (nina_agenda_*)
+    handles: {nina_cal: primary, person_cal: primary, my_tasks: "@default", shopping: "Shopping list"}
+  media: [videos, photos]       # her screen's videos, her albums' picker (nina_videos_*, nina_photos_*)
+  mail: [read, draft]           # her mail tool (nina_mail_*): search, read, draft; never sent (the person sends)
 binding: binding/                # its Go part (package binding: it registers google-services; the deployment's binary
                                 #   links it: nina-ha-integration cmd/nina, the tablet's mobile/); google/ Google's APIs,
                                 #   youtube/, cmd/nina-google-auth and cmd/nina-photos (moved from nina-live, 2026-11-28)

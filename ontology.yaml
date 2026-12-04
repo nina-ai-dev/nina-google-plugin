@@ -133,6 +133,6 @@ callbacks:
   google_task_add: {operation: tasks.create_task, target: list_id, receipt: created_task}
   google_task_remove: {operation: tasks.complete_task, target: [list_id, task_id], receipt: provider_ack}
   google_search: {operation: workspace.search_corpus, target: account, receipt: search_results}
-  gmail_search: {operation: gmail.search_threads, target: account, receipt: thread_page}
-  gmail_read: {operation: gmail.get_thread, target: thread_id, receipt: thread}
-  gmail_draft: {operation: gmail.create_draft, target: account, receipt: draft_id}
+  nina_mail_search: {operation: gmail.search_threads, target: account, receipt: thread_page}
+  nina_mail_read: {operation: gmail.get_thread, target: thread_id, receipt: thread}
+  nina_mail_draft: {operation: gmail.create_draft, target: account, receipt: draft_id}

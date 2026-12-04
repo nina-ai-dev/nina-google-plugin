@@ -268,7 +268,7 @@ func (s *Server) tools() []tool {
 				return "removed: " + str(args, "title"), nil
 			}},
 		{"google_search", "Search everything of the person's at once: Gmail, Drive, Calendar and Chat (Google's Workspace search). " +
-			"First when the person asks where or what something was and names no one place; then gmail_read for a mail's thread.",
+			"First when the person asks where or what something was and names no one place; then her mail tool to read a mail's thread.",
 			props([]string{"query"}, map[string]string{"query": "the words, as the person would search (\"photography walks in june\")"}),
 			func(ctx context.Context, a Agenda, args map[string]any) (string, error) {
 				w, ok := a.(Searcher)
@@ -309,7 +309,7 @@ func (s *Server) tools() []tool {
 				}
 				return strings.Join(out, "\n"), nil
 			}},
-		{"gmail_search", "The person's Gmail: the threads a Gmail search finds (Gmail's syntax, e.g. \"is:unread in:inbox\", " +
+		{"nina_mail_search", "The person's Gmail: the threads a Gmail search finds (Gmail's syntax, e.g. \"is:unread in:inbox\", " +
 			"\"from:anna newer_than:7d\"; default the inbox), newest first: who, subject, when, a line of it, the thread's id.",
 			props(nil, map[string]string{"query": "a Gmail search (default in:inbox)", "n": "how many (default 10, at most 25)"}),
 			func(ctx context.Context, a Agenda, args map[string]any) (string, error) {
@@ -337,7 +337,7 @@ func (s *Server) tools() []tool {
 				}
 				return strings.Join(out, "\n"), nil
 			}},
-		{"gmail_read", "One Gmail thread, its messages in order as plain text (by the thread id gmail_search gave).",
+		{"nina_mail_read", "One Gmail thread, its messages in order as plain text (by the thread id her mail search gave).",
 			props([]string{"thread"}, map[string]string{"thread": "the thread's id"}),
 			func(ctx context.Context, a Agenda, args map[string]any) (string, error) {
 				m, ok := a.(Mailer)
@@ -358,8 +358,8 @@ func (s *Server) tools() []tool {
 				}
 				return strings.Join(out, "\n\n---\n\n"), nil
 			}},
-		{"gmail_draft", "Write a draft in the person's Gmail (never sent: the person reads and sends it). A reply: reply_to is the " +
-			"message's id (gmail_read gives it). body: plain text, no Markdown.",
+		{"nina_mail_draft", "Write a draft in the person's Gmail (never sent: the person reads and sends it). A reply: reply_to is the " +
+			"message's id (her mail read gives it). body: plain text, no Markdown.",
 			props([]string{"body"}, map[string]string{"to": "the recipients' addresses, comma separated (not needed for a reply)",
 				"subject": "the subject (not needed for a reply)", "body": "the text", "reply_to": "a message's id, to reply to it"}),
 			func(ctx context.Context, a Agenda, args map[string]any) (string, error) {
@@ -456,7 +456,7 @@ func (s *Server) handle(ctx context.Context, q rpc) (any, error) {
 	case "tools/list":
 		// listed signed in or not: Nina takes them once, at her start; a call before the sign-in says it is missing
 		ts := []map[string]any{}
-		for _, t := range append(s.tools(), s.mediaTools()...) {
+		for _, t := range append(append(s.tools(), s.agendaTools()...), s.mediaTools()...) {
 			ts = append(ts, map[string]any{"name": t.Name, "description": t.Description, "inputSchema": t.Schema})
 		}
 		return map[string]any{"tools": ts}, nil
@@ -492,7 +492,7 @@ func (s *Server) call(ctx context.Context, name string, args map[string]any) (st
 		s.mu.Unlock()
 		return why, true
 	}
-	for _, t := range s.tools() {
+	for _, t := range append(s.tools(), s.agendaTools()...) {
 		if t.Name == name {
 			ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 			defer cancel()
