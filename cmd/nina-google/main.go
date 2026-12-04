@@ -450,7 +450,7 @@ func (s *Server) handle(ctx context.Context, q rpc) (any, error) {
 	switch q.Method {
 	case "initialize":
 		return map[string]any{"protocolVersion": "2025-03-26", "capabilities": map[string]any{"tools": map[string]any{}},
-			"serverInfo": map[string]any{"name": "nina-google", "version": "0.5.0"}}, nil
+			"serverInfo": map[string]any{"name": "nina-google", "version": "0.5.1"}}, nil
 	case "ping":
 		return map[string]any{}, nil
 	case "tools/list":
