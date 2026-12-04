@@ -16,7 +16,7 @@ jobs:
         with:
           go-version-file: go.mod
       - name: test
-        run: CGO_ENABLED=0 go test ./cmd/nina-google ./google
+        run: CGO_ENABLED=0 go test ./cmd/nina-google ./google ./workspace
       - name: build
         run: |
           mkdir dist

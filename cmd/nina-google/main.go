@@ -3,7 +3,8 @@
 // plugin store (plugin.yaml process:) with its data folder and an address, and:
 //
 //   - takes its tools as an MCP server (POST /mcp, streamable HTTP, JSON answers): her tasks read and change the
-//     person's Google Calendar and Tasks with them. Each call is logged on her side as one no card covered;
+//     person's Google Calendar and Tasks with them, each one a call of Google's own MCP servers (package workspace;
+//     the user, 2026-12-04: Google only through its official MCP). Each call is logged on her side as one no card covered;
 //   - takes its lines into her world (her panel's "observe" action): the next events, the open tasks, every few
 //     minutes, so both her models see them without calling anything.
 //
@@ -36,6 +37,7 @@ import (
 	"time"
 
 	"github.com/nina-ai-dev/nina-google-plugin/google"
+	"github.com/nina-ai-dev/nina-google-plugin/workspace"
 )
 
 // Agenda is what the tools and the lines use of Google (google.Client; tests: a fake).
@@ -85,7 +87,7 @@ func main() {
 			s.setAgenda(nil, fmt.Sprintf("%s is not a sign-in file (nina-google-auth's)", tokPath))
 			return
 		}
-		s.setAgenda(google.New(t), "")
+		s.setAgenda(workspace.New(google.New(t)), "") // Calendar and Tasks through Google's own MCP servers only
 	}
 	load()
 	go func() {
@@ -301,7 +303,7 @@ func (s *Server) handle(ctx context.Context, q rpc) (any, error) {
 	switch q.Method {
 	case "initialize":
 		return map[string]any{"protocolVersion": "2025-03-26", "capabilities": map[string]any{"tools": map[string]any{}},
-			"serverInfo": map[string]any{"name": "nina-google", "version": "0.2.0"}}, nil
+			"serverInfo": map[string]any{"name": "nina-google", "version": "0.3.0"}}, nil
 	case "ping":
 		return map[string]any{}, nil
 	case "tools/list":

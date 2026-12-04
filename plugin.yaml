@@ -3,14 +3,17 @@
 # person's own project in Google's personal mode. Parts not yet here say where they live.
 name: google-services
 kind: full
-version: 0.2.0
+version: 0.3.0
 line: "Google: her agenda on the calendar and tasks, the person's photos, YouTube"
 domains: [agenda]               # domains/<pkg>; images in domains/images.golden
 composed_in: [devices, workspaces/live/domains]   # nina-narratives
 world: calendars, lists, albums (the agenda domain's handles for now)
 process:                        # its own process (cmd/nina-google; the user, 2026-12-03: a binary is a plugin, shipped
   exec: nina-google             # separately, kept in her plugin store): her tasks' Calendar and Tasks tools (MCP) and
-  mcp: true                     # her world's lines. Its release carries nina-google-<os>-<arch> (.github/workflows)
+  mcp: true                     # her world's lines. Its release carries nina-google-<os>-<arch> (.github/workflows).
+                                # Google is reached only through Google's own Workspace MCP servers (package workspace:
+                                # calendarmcp, tasksmcp; the user, 2026-12-04: "Google MCP to all services is our new
+                                # foundation"); its sign-in: NINA_PLUGIN_DATA/google-token.json (nina-google-auth's file)
 binding: binding/                # its Go part (package binding: it registers google-services; the deployment's binary
                                 #   links it: nina-ha-integration cmd/nina, the tablet's mobile/); google/ Google's APIs,
                                 #   youtube/, cmd/nina-google-auth and cmd/nina-photos (moved from nina-live, 2026-11-28)

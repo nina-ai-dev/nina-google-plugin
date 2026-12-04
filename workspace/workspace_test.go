@@ -1,0 +1,148 @@
+package workspace
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+type tok string
+
+func (t tok) AccessToken(context.Context) (string, error) { return string(t), nil }
+
+// fakeGoogle: one of Google's MCP servers as the client sees it (initialize, then tools/call answering with
+// structuredContent), keeping each call; sse answers as one event-stream event.
+func fakeGoogle(t *testing.T, sse bool, answer func(tool string, args map[string]any) (any, bool)) (*httptest.Server, func() []string) {
+	var mu sync.Mutex
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer at" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		var q struct {
+			ID     int    `json:"id"`
+			Method string `json:"method"`
+			Params struct {
+				Name string         `json:"name"`
+				Args map[string]any `json:"arguments"`
+			} `json:"params"`
+		}
+		json.NewDecoder(r.Body).Decode(&q)
+		var res any = map[string]any{}
+		mu.Lock()
+		if q.Method == "initialize" {
+			got = append(got, "initialize")
+			res = map[string]any{"protocolVersion": "2025-03-26", "capabilities": map[string]any{"tools": map[string]any{}}}
+		} else {
+			a, _ := json.Marshal(q.Params.Args)
+			got = append(got, q.Params.Name+" "+string(a))
+			v, isErr := answer(q.Params.Name, q.Params.Args)
+			if isErr {
+				res = map[string]any{"content": []any{map[string]any{"type": "text", "text": v}}, "isError": true}
+			} else {
+				b, _ := json.Marshal(v)
+				res = map[string]any{"content": []any{map[string]any{"type": "text", "text": string(b)}}, "structuredContent": v}
+			}
+		}
+		mu.Unlock()
+		b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": q.ID, "result": res})
+		if sse {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.Write([]byte("event: message\ndata: " + string(b) + "\n\n"))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Write(b)
+	}))
+	t.Cleanup(srv.Close)
+	return srv, func() []string { mu.Lock(); defer mu.Unlock(); return append([]string(nil), got...) }
+}
+
+// Her Calendar and Tasks are Google's own MCP tools: the times as Google's rules want them (local, no offset), the
+// default list as "~default", a removal is the task done, by its id, one initialize per server. CONTROLS: a tool's own error
+// (isError) is an error with Google's words; a list that is not there is an error and calls nothing.
+func TestHerAgendaIsGooglesMCP(t *testing.T) {
+	loc, err := time.LoadLocation("Europe/Bucharest")
+	if err != nil {
+		t.Skip(err)
+	}
+	now := time.Date(2026, 12, 4, 9, 30, 0, 0, loc)
+	cal, calls := fakeGoogle(t, false, func(tool string, a map[string]any) (any, bool) {
+		switch tool {
+		case "list_events":
+			return map[string]any{"summary": "me", "events": []any{
+				map[string]any{"summary": "Dentist", "start": map[string]any{"dateTime": "2026-12-04T10:00:00+02:00"}},
+				map[string]any{"summary": "National Day", "start": map[string]any{"date": "2026-12-05"}}}}, false
+		case "create_event":
+			if a["summary"] == "boom" {
+				return "Request had insufficient authentication scopes.", true
+			}
+			return map[string]any{"id": "e1"}, false
+		}
+		return "no tool", true
+	})
+	tasks, tcalls := fakeGoogle(t, true, func(tool string, a map[string]any) (any, bool) {
+		switch tool {
+		case "list_task_lists":
+			return map[string]any{"taskLists": []any{map[string]any{"id": "L1", "title": "My Tasks"}, map[string]any{"id": "L2", "title": "Shopping"}}}, false
+		case "list_tasks":
+			return map[string]any{"tasks": []any{map[string]any{"id": "t9", "title": "milk", "deadlineDate": "2026-12-06", "lastModified": "2026-12-03T08:00:00Z"},
+				map[string]any{"id": "t8", "title": "bread"}}}, false
+		case "create_task", "complete_task":
+			return map[string]any{}, false
+		}
+		return "no tool", true
+	})
+	c := New(tok("at"))
+	c.CalendarURL, c.TasksURL, c.Now = cal.URL, tasks.URL, func() time.Time { return now }
+	ctx := context.Background()
+
+	var ev []string
+	ev, err = c.Events(ctx, "primary", 48*time.Hour, 8)
+	if err != nil || strings.Join(ev, "|") != "Fri 10:00 Dentist|Sat (all day) National Day" {
+		t.Fatalf("events %q %v", ev, err)
+	}
+	if err := c.CreateEvent(ctx, "work@x", "Call", "2026-12-04 15:00:00", "2026-12-04 15:30:00", "about the office"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CreateEvent(ctx, "primary", "boom", "2026-12-04 15:00:00", "2026-12-04 15:30:00", ""); err == nil || !strings.Contains(err.Error(), "insufficient authentication scopes") {
+		t.Errorf("CONTROL: a tool's isError: %v", err)
+	}
+	ts, err := c.Tasks(ctx, "@default")
+	if err != nil || len(ts) != 2 || ts[0].Title != "milk" || ts[0].Due != "2026-12-06" || ts[0].Updated.IsZero() {
+		t.Fatalf("tasks %+v %v", ts, err)
+	}
+	if err := c.AddItem(ctx, "shopping", "eggs", "2026-12-07", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.RemoveItem(ctx, "Shopping", "milk"); err != nil {
+		t.Fatal(err)
+	}
+	before := len(tcalls())
+	if err := c.AddItem(ctx, "Hardware", "nails", "", ""); err == nil || len(tcalls()) != before {
+		t.Errorf("CONTROL: a list that is not there: %v, %d calls", err, len(tcalls())-before)
+	}
+
+	got := strings.Join(append(calls(), tcalls()...), "\n")
+	for _, w := range []string{
+		`list_events {"endTime":"2026-12-06T09:30:00","orderBy":"startTime","pageSize":8,"startTime":"2026-12-04T09:30:00","timeZone":"Europe/Bucharest"}`,
+		`create_event {"calendarId":"work@x","description":"about the office","endTime":"2026-12-04T15:30:00","notificationLevel":"NONE","startTime":"2026-12-04T15:00:00","summary":"Call"`,
+		`list_tasks {"filter":{"state":"UNCOMPLETED","taskListId":"~default"},"pageSize":100}`,
+		`create_task {"deadlineDate":"2026-12-07","taskListId":"L2","timeZone":"Europe/Bucharest","title":"eggs"}`,
+		`list_tasks {"filter":{"state":"UNCOMPLETED","taskListId":"L2"},"pageSize":100}`,
+		`complete_task {"taskId":"t9"}`,
+	} {
+		if !strings.Contains(got, w) {
+			t.Errorf("Google not asked %s:\n%s", w, got)
+		}
+	}
+	if n := strings.Count(got, "initialize"); n != 2 {
+		t.Errorf("initialize %d times, want once per server", n)
+	}
+}

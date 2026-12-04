@@ -321,3 +321,7 @@ func (c *Client) Events(ctx context.Context, id string, window time.Duration, n 
 	}
 	return out, nil
 }
+
+// AccessToken is a current access token for the person (refreshed from the token file's refresh token as it
+// expires): what the Workspace MCP servers take as the bearer (package workspace).
+func (c *Client) AccessToken(ctx context.Context) (string, error) { return c.token(ctx) }
