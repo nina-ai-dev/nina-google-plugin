@@ -32,7 +32,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nina-ai-dev/nina-live/creds"
+	"github.com/nina-ai-dev/nina-google-plugin/creds"
 )
 
 const scopes = "https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/tasks " +

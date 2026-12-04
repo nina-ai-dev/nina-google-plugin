@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/nina-ai-dev/nina-live/creds"
+	"github.com/nina-ai-dev/nina-google-plugin/creds"
 	"github.com/nina-ai-dev/nina-live/plugin"
 )
 

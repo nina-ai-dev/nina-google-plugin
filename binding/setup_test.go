@@ -14,7 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nina-ai-dev/nina-live/creds"
+	"github.com/nina-ai-dev/nina-google-plugin/creds"
 	"github.com/nina-ai-dev/nina-live/setup"
 	"io"
 	"net/http/httputil"

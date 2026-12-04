@@ -2,3 +2,6 @@ nina-google-plugin: Nina's Google Services plugin
 Copyright 2026 ibnHatab
 
 Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+creds/ (her Google sign-in: the OAuth client and the refresh token) was nina-live's package, by the same author;
+it moved here on 2026-12-04 and is licensed here under the Apache License 2.0 with the rest of this plugin.
