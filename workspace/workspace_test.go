@@ -3,6 +3,7 @@ package workspace
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -238,5 +239,87 @@ func TestHerSearchIsWorkspaceSearch(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(calls(), "\n"), `search_corpus {"query":"photography walks in june"}`) {
 		t.Errorf("not asked: %v", calls())
+	}
+}
+
+// Gmail's MCP as Google runs it (Pascal, 2026-12-05): stateless (initialize refused), and it gives mail only to a call that
+// declares form elicitation in its _meta and names itself in headers; a tool the person has not allowed for good comes back
+// input_required with Google's question; a search it withholds names its reason. CONTROL: a call without the declaration
+// is refused with -32021, as Google refuses it.
+func TestGmailIsStatelessAndAsksBeforeItShows(t *testing.T) {
+	var mu sync.Mutex
+	var inits int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var q struct {
+			ID     int    `json:"id"`
+			Method string `json:"method"`
+			Params struct {
+				Name string         `json:"name"`
+				Args map[string]any `json:"arguments"`
+				Meta map[string]any `json:"_meta"`
+			} `json:"params"`
+		}
+		json.NewDecoder(r.Body).Decode(&q)
+		reply := func(v any) {
+			b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": q.ID, "result": v})
+			w.Header().Set("Content-Type", "application/json")
+			w.Write(b)
+		}
+		if q.Method == "initialize" {
+			mu.Lock()
+			inits++
+			mu.Unlock()
+			b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": q.ID, "error": map[string]any{"code": -32601, "message": "Method not supported"}})
+			w.Write(b)
+			return
+		}
+		caps, _ := q.Params.Meta["io.modelcontextprotocol/clientCapabilities"].(map[string]any)
+		el, _ := caps["elicitation"].(map[string]any)
+		if _, form := el["form"]; !form || r.Header.Get("MCP-Protocol-Version") != "2026-07-28" || r.Header.Get("Mcp-Method") != "tools/call" ||
+			r.Header.Get("Mcp-Name") != q.Params.Name {
+			b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": q.ID, "error": map[string]any{"code": -32021,
+				"message": "Action could not be completed. This action requires user confirmation, which this client does not support."}})
+			w.WriteHeader(http.StatusBadRequest)
+			w.Write(b)
+			return
+		}
+		switch {
+		case q.Params.Name == "get_thread":
+			reply(map[string]any{"resultType": "input_required", "requestState": "s1", "inputRequests": map[string]any{"approval_choice": map[string]any{
+				"method": "elicitation/create", "params": map[string]any{"mode": "form", "message": "read 1 item?", "requestedSchema": map[string]any{
+					"properties": map[string]any{"approval_choice": map[string]any{"title": "Allow nina to use get_thread?",
+						"enum": []any{"ALLOW_ONCE", "ALLOW_TOOL_ALWAYS", "DENY_ONCE"}}}}}}}})
+		case q.Params.Args["query"] == "held":
+			v := map[string]any{"resultCountEstimate": "201", "omittedContent": map[string]any{"omittedReasonCounts": []any{
+				map[string]any{"omittedCount": 3, "reason": "DATA_PROTECTION_POLICY"}}}}
+			reply(map[string]any{"resultType": "complete", "structuredContent": v})
+		default:
+			v := map[string]any{"resultCountEstimate": "201", "threads": []any{map[string]any{"id": "t1", "messages": []any{
+				map[string]any{"id": "m1", "subject": "Security alert", "sender": "no-reply@x"}}}}}
+			reply(map[string]any{"resultType": "complete", "structuredContent": v})
+		}
+	}))
+	t.Cleanup(srv.Close)
+	c := New(tok("at"))
+	c.GmailURL = srv.URL
+	ctx := context.Background()
+	ms, est, err := c.SearchMail(ctx, "", 3)
+	if err != nil || len(ms) != 1 || ms[0].Subject != "Security alert" || est != 201 {
+		t.Fatalf("search %+v %d %v", ms, est, err)
+	}
+	if _, err := c.Thread(ctx, "t1"); !errors.Is(err, ErrApproval) || !strings.Contains(err.Error(), "Allow nina to use get_thread?") {
+		t.Fatalf("an unapproved tool: %v", err)
+	}
+	if _, _, err := c.SearchMail(ctx, "held", 3); !errors.Is(err, ErrWithheld) || !strings.Contains(err.Error(), "DATA_PROTECTION_POLICY") {
+		t.Fatalf("withheld said as no mail: %v", err)
+	}
+	if inits != 0 {
+		t.Errorf("Gmail asked to initialize %d times (it is stateless)", inits)
+	}
+	// CONTROL: Calendar keeps its session (initialize, then the call), without Gmail's declaration
+	cal, calls := fakeGoogle(t, false, func(string, map[string]any) (any, bool) { return map[string]any{"events": []any{}}, false })
+	c.CalendarURL = cal.URL
+	if _, err := c.Events(ctx, "primary", time.Hour, 3); err != nil || len(calls()) != 2 || calls()[0] != "initialize" {
+		t.Fatalf("calendar %v %v", err, calls())
 	}
 }

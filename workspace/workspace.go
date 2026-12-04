@@ -64,6 +64,11 @@ func (e *Error) Error() string { return "google " + e.Tool + ": " + e.Text }
 
 // rpc posts one JSON-RPC request to a server; out (if not nil) takes its result.
 func (c *Client) rpc(ctx context.Context, server, method string, params, out any) error {
+	return c.rpcH(ctx, server, method, params, out, nil)
+}
+
+// rpcH is rpc with extra headers (a stateless MCP request's own: its version, method and tool).
+func (c *Client) rpcH(ctx context.Context, server, method string, params, out any, headers map[string]string) error {
 	tok, err := c.Src.AccessToken(ctx)
 	if err != nil {
 		return err
@@ -80,6 +85,9 @@ func (c *Client) rpc(ctx context.Context, server, method string, params, out any
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	if sid != "" {
 		req.Header.Set("Mcp-Session-Id", sid)
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
 	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
@@ -131,12 +139,30 @@ func host(u string) string {
 	return strings.SplitN(u, "/", 2)[0]
 }
 
+// Stateless MCP (protocol 2026-07-28), as Gmail's server speaks it: no session; every call declares the client and its form
+// elicitation in _meta and names itself in headers. Without the declaration Gmail withholds every message
+// (DATA_PROTECTION_POLICY, or -32021 "requires user confirmation"); with it, Google asks the person "Allow nina to use
+// search_threads?" once (input_required) unless they chose "Always allow this tool" for the client named "nina"
+// (Pascal, 2026-12-05: the person's choice, granted for search_threads and get_thread).
+const statelessVersion = "2026-07-28"
+
+var statelessMeta = map[string]any{
+	"io.modelcontextprotocol/protocolVersion":    statelessVersion,
+	"io.modelcontextprotocol/clientInfo":         map[string]any{"name": "nina", "version": "0.5.3"},
+	"io.modelcontextprotocol/clientCapabilities": map[string]any{"elicitation": map[string]any{"form": map[string]any{}}},
+}
+
+// ErrApproval: Google asks the person to confirm the call (its question in the error); Nina cannot answer it for them yet.
+var ErrApproval = errors.New("Google asks the person to confirm")
+
+func (c *Client) stateless(server string) bool { return server == c.gmail() }
+
 // Call is one of Google's tools on a server: its structured answer into out.
 func (c *Client) Call(ctx context.Context, server, tool string, args map[string]any, out any) error {
 	c.mu.Lock()
 	_, ready := c.sessions[server]
 	c.mu.Unlock()
-	if !ready {
+	if !ready && !c.stateless(server) {
 		if err := c.rpc(ctx, server, "initialize", map[string]any{"protocolVersion": "2025-03-26", "capabilities": map[string]any{},
 			"clientInfo": map[string]any{"name": "nina-google", "version": "0.3.0"}}, nil); err != nil {
 			return err
@@ -152,7 +178,37 @@ func (c *Client) Call(ctx context.Context, server, tool string, args map[string]
 	if args == nil {
 		args = map[string]any{}
 	}
-	if err := c.rpc(ctx, server, "tools/call", map[string]any{"name": tool, "arguments": args}, &r); err != nil {
+	if c.stateless(server) {
+		var q struct {
+			ResultType    string `json:"resultType"`
+			InputRequests map[string]struct {
+				Params struct {
+					Message         string
+					RequestedSchema struct {
+						Properties map[string]struct{ Title string }
+					}
+				}
+			} `json:"inputRequests"`
+		}
+		var raw json.RawMessage
+		if err := c.rpcH(ctx, server, "tools/call", map[string]any{"name": tool, "arguments": args, "_meta": statelessMeta}, &raw,
+			map[string]string{"MCP-Protocol-Version": statelessVersion, "Mcp-Method": "tools/call", "Mcp-Name": tool}); err != nil {
+			return err
+		}
+		if err := json.Unmarshal(raw, &q); err == nil && q.ResultType == "input_required" {
+			var asks []string
+			for k, in := range q.InputRequests {
+				if p, ok := in.Params.RequestedSchema.Properties[k]; ok && p.Title != "" {
+					asks = append(asks, p.Title)
+				}
+			}
+			return fmt.Errorf("google %s: %w: %s (her settings: Google, or the person's \"Always allow\" for this tool)", tool, ErrApproval,
+				strings.Join(asks, "; "))
+		}
+		if err := json.Unmarshal(raw, &r); err != nil {
+			return fmt.Errorf("google %s: %s: %w", host(server), tool, err)
+		}
+	} else if err := c.rpc(ctx, server, "tools/call", map[string]any{"name": tool, "arguments": args}, &r); err != nil {
 		return err
 	}
 	text := ""
@@ -431,6 +487,9 @@ func (c *Client) gmail() string {
 	return GmailURL
 }
 
+// ErrWithheld: Gmail's MCP found mail but gave none of it (its data protection: a confirmation Nina cannot ask yet).
+var ErrWithheld = errors.New("mail withheld")
+
 // SearchMail: the threads a Gmail query finds (Gmail's syntax: "is:unread in:inbox", "from:x"), each its latest
 // message; and Gmail's estimate of how many match.
 func (c *Client) SearchMail(ctx context.Context, query string, n int) ([]Mail, int, error) {
@@ -440,6 +499,14 @@ func (c *Client) SearchMail(ctx context.Context, query string, n int) ([]Mail, i
 			Messages []gmailMessage
 		}
 		ResultCountEstimate json.Number // Gmail's MCP sends it as a string ("201"), a number elsewhere: either is read
+		// OmittedContent: the threads Gmail's MCP withheld, by reason (DATA_PROTECTION_POLICY: it gives a mailbox's
+		// content only to a client that asks the person to confirm, by MCP form elicitation, which Nina cannot yet)
+		OmittedContent struct {
+			OmittedReasonCounts []struct {
+				OmittedCount int
+				Reason       string
+			}
+		}
 	}
 	args := map[string]any{"pageSize": max(1, min(n, 50))}
 	if query != "" {
@@ -460,6 +527,19 @@ func (c *Client) SearchMail(ctx context.Context, query string, n int) ([]Mail, i
 		out = append(out, m)
 	}
 	est, _ := r.ResultCountEstimate.Int64()
+	if len(out) == 0 { // withheld is not "no mail": said as such, never as an empty mailbox (Pascal, 2026-12-05)
+		var why []string
+		held := 0
+		for _, o := range r.OmittedContent.OmittedReasonCounts {
+			held += o.OmittedCount
+			why = append(why, o.Reason)
+		}
+		if held > 0 {
+			return nil, int(est), fmt.Errorf("%w: Gmail withheld the %d threads it found (about %d match; %s): it shows a mailbox's "+
+				"content only to an app that asks the person to confirm each read, and Nina cannot ask yet", ErrWithheld, held, est,
+				strings.Join(why, ", "))
+		}
+	}
 	return out, max(int(est), len(out)), nil
 }
 
