@@ -167,3 +167,27 @@ func mustURL(t *testing.T, s string) *url.URL {
 	}
 	return u
 }
+
+// The app is kept running while her setup works out of its sight: the browser's sign-in (until its redirect is
+// handled) and the cloud step; holds nest (one on, one off).
+func TestTheAppKeptRunning(t *testing.T) {
+	var mu sync.Mutex
+	var calls []string
+	SetBusy(func(on bool, why string) { mu.Lock(); calls = append(calls, fmt.Sprint(on)); mu.Unlock() })
+	defer SetBusy(nil)
+	scope := strings.Join(append(Scopes, cloudPlatform), " ")
+	s, _, _, _, _ := phone(t, scope)
+	do(t, s, "setup_add", s.KeysGuide())
+	do(t, s, "setup_next", "")
+	signIn(t, s)
+	var got string
+	waitFor(t, "the sign-in's hold released", func() bool { mu.Lock(); defer mu.Unlock(); got = fmt.Sprint(calls); return len(calls) == 2 }, &got)
+	do(t, s, "setup_next", "")
+	waitResult(t, s)
+	waitFor(t, "the cloud step's hold released", func() bool { mu.Lock(); defer mu.Unlock(); return len(calls) == 4 })
+	mu.Lock()
+	defer mu.Unlock()
+	if fmt.Sprint(calls) != "[true false true false]" {
+		t.Fatalf("holds: %v", calls)
+	}
+}

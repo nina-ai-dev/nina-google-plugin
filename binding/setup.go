@@ -178,6 +178,7 @@ func parseClient(b []byte) (client, error) {
 func (s *gs) redirect() string { return fmt.Sprintf("http://localhost:%d/", s.g.SignInPort) }
 
 type signin struct {
+	release                        func() // the app kept running while the person is in the browser (hold)
 	url, redirect, state, verifier string
 	asked                          []string // the scopes this sign-in asked for
 	nina                           bool     // with Nina's own client (its refusal: the person's own client, the fallback)
@@ -235,6 +236,7 @@ func (s *gs) startSignIn(in *setup.Integration, n int) error {
 		fmt.Fprint(w, signedInPage(msg, r.UserAgent()))
 		go func() { time.Sleep(500 * time.Millisecond); s.stopSignIn() }()
 	}), ReadHeaderTimeout: 10 * time.Second}
+	si.release = hold("your Google sign-in, in the browser")
 	s.g.mu.Lock()
 	s.g.signin = si
 	s.g.mu.Unlock()
@@ -262,6 +264,9 @@ func (s *gs) stopSignIn() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		si.srv.Shutdown(ctx)
 		cancel()
+		if si.release != nil {
+			si.release()
+		}
 	}
 }
 
@@ -288,6 +293,7 @@ func unreachable(r setup.Result) bool {
 
 // retryExchange tries the code again every RetryEvery for up to RetryFor, then says how it went.
 func (s *gs) retryExchange(c client, si *signin, q url.Values) {
+	defer hold("finishing your Google sign-in")()
 	every, until := s.g.RetryEvery, time.Now().Add(s.g.RetryFor)
 	if every <= 0 {
 		every = 3 * time.Second

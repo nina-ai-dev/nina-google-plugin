@@ -194,6 +194,7 @@ func (s *gs) runCloud() {
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
 	defer cancel()
 	voice := s.wantVoice() // before her keys are written (they decide it after)
+	defer hold("making her projects and keys in your Google account")()
 	r := s.provision(ctx, func(step string) {
 		j.mu.Lock()
 		j.progress = step

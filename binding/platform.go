@@ -60,6 +60,57 @@ func returnURL() string {
 	return returnTo
 }
 
+// Busy: the app kept running while her setup works out of its sight (the maintainer, 2026-12-05: on the Pixel the app
+// froze when Chrome came to the front, and the tasks project's call was aborted). nina-pocket's hook starts a
+// foreground service (a notification "Nina is setting up", a wake lock) on, and stops it off.
+var (
+	busyHook  func(on bool, why string)
+	busyCount int
+	busyGen   int // SetBusy starts a new count: an older hold's release is no longer counted
+)
+
+// HoldAtMost: a hold ends by itself after this long (a sign-in the person left in the browser does not keep the
+// app's notification up for ever).
+var HoldAtMost = 15 * time.Minute
+
+// SetBusy registers the app's hook (nil: none, a desktop).
+func SetBusy(f func(on bool, why string)) {
+	pmu.Lock()
+	busyHook, busyCount = f, 0
+	busyGen++
+	pmu.Unlock()
+}
+
+// hold keeps the app running for why until the returned release is called, or HoldAtMost has passed (holds nest:
+// the hook sees the first on and the last off). Release is idempotent.
+func hold(why string) (release func()) {
+	pmu.Lock()
+	busyCount++
+	f, first, gen := busyHook, busyCount == 1, busyGen
+	pmu.Unlock()
+	if f != nil && first {
+		f(true, why)
+	}
+	var once sync.Once
+	release = func() {
+		once.Do(func() {
+			pmu.Lock()
+			if gen != busyGen {
+				pmu.Unlock()
+				return
+			}
+			busyCount--
+			f, last := busyHook, busyCount == 0
+			pmu.Unlock()
+			if f != nil && last {
+				f(false, "")
+			}
+		})
+	}
+	time.AfterFunc(HoldAtMost, release)
+	return release
+}
+
 // PlatformWait: how long her setup waits for the person on Google Play services' screens.
 var PlatformWait = 15 * time.Minute
 

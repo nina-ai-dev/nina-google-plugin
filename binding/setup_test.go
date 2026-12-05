@@ -205,7 +205,7 @@ func TestEveryActionTellsHerScreens(t *testing.T) {
 	s, _, said := machine(t, "")
 	n := 0
 	s.Changed = func() { n++ }
-	for _, a := range [][2]string{{"setup_status", ""}, {"setup_add", "google"}, {"setup_say", ""}, {"setup_skip", ""}, {"setup_close", ""}} {
+	for _, a := range [][2]string{{"setup_status", ""}, {"setup_add", "google"}, {"setup_say", ""}, {"setup_check", ""}, {"setup_close", ""}} {
 		before := n
 		do(t, s, a[0], a[1])
 		if n != before+1 {
@@ -331,13 +331,8 @@ func TestChoosingServices(t *testing.T) {
 	if id := active(s)["current"].(map[string]any)["id"]; id != "signin" {
 		t.Fatalf("after the services: %v", id)
 	}
-	do(t, s, "setup_skip", "") // the sign-in skipped: her keys made in the person's projects next (YouTube's too)
-	if id := active(s)["current"].(map[string]any)["id"]; id != "cloud" {
-		t.Fatalf("after the sign-in: %v", id)
-	}
-	do(t, s, "setup_skip", "") // skipped too: done, nothing to paste
-	if a := active(s); a["done"] != true {
-		t.Fatalf("no step after her keys: %v", a)
+	if !gOf[s].on(s).needsCloud() || !gOf[s].on(s).keysMissing() { // her keys next (YouTube's too), made by her
+		t.Fatal("no cloud step for YouTube's key")
 	}
 	if b, _ := os.ReadFile(filepath.Join(dir, "gemini.key")); string(b) != goodKey+"\n" {
 		t.Errorf("the Gemini key she has replaced: %q", b)
@@ -378,21 +373,21 @@ func TestAScopeNotGiven(t *testing.T) {
 	}
 }
 
-// TestSkipping: a step the person cannot do is skipped; the integration stays incomplete; WhatsApp's
-// link is checked when it is done.
-func TestSkipping(t *testing.T) {
+// TestNoSkipping: no step is skipped (the maintainer, 2026-12-05): Skip is no action, Next waits for the step's
+// check; the guide is closed instead.
+func TestNoSkipping(t *testing.T) {
 	s, _, said := machine(t, "")
 	do(t, s, "setup_add", "google")
-	do(t, s, "setup_skip", "") // the services
-	do(t, s, "setup_skip", "") // the sign-in
-	if a := active(s); a["done"] != true || a["status"].(map[string]any)["ok"] != false || len(a["skipped"].([]any)) != 2 {
-		t.Errorf("skipped: %v", a)
+	if _, err := s.Action("setup_skip", ""); err == nil {
+		t.Error("a step skipped")
 	}
-	if !strings.Contains((*said)[len(*said)-1], "skipped") {
-		t.Errorf("said: %q", *said)
+	do(t, s, "setup_next", "") // the services: checked on entering
+	if _, err := s.Action("setup_next", ""); err == nil || !strings.Contains(err.Error(), "check it first") {
+		t.Errorf("on without the sign-in: %v", err)
 	}
-	if _, err := s.Action("setup_next", ""); err == nil {
-		t.Error("next after done")
+	do(t, s, "setup_close", "")
+	if active(s) != nil {
+		t.Error("not closed")
 	}
 	do(t, s, "setup_narrate", "off")
 	n := len(*said)

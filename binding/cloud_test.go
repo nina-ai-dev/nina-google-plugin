@@ -220,7 +220,7 @@ func TestNothingToCopy(t *testing.T) {
 
 // Google refuses Nina's own sign-in (her app in Testing, the account not a test user): no other way (the maintainer,
 // 2026-12-05): Google's reason said plainly, "Sign in again" offered; signing in again works. Skip leads to no step
-// of a client of the person's, nor to a key to paste: only her own steps (services, signin, cloud) are ever shown.
+// of a client of the person's, nor to a key to paste: her guide's steps are services, signin and cloud only.
 func TestNinasSignInRefused(t *testing.T) {
 	scope := strings.Join(append(Scopes, cloudPlatform), " ")
 	s, _, _, _, said := phone(t, scope)
@@ -249,20 +249,15 @@ func TestNinasSignInRefused(t *testing.T) {
 	if r := active(s)["result"].(map[string]any); r["ok"] != true {
 		t.Fatalf("signed in again: %v", r)
 	}
-	// skipping every step: only her own steps, never a client's or a key's
-	s2, _, _, _, _ := phone(t, scope)
-	do(t, s2, "setup_add", "google")
-	seen := []string{}
-	for i := 0; i < 6; i++ {
-		a := active(s2)
-		if a["done"] == true {
-			break
+	// her guide's steps: only her own, never a client's or a key's
+	var seen []string
+	for _, in := range New().Integrations() {
+		for _, st := range in.Steps {
+			seen = append(seen, in.ID+"/"+st.ID)
 		}
-		seen = append(seen, fmt.Sprint(a["current"].(map[string]any)["id"]))
-		do(t, s2, "setup_skip", "")
 	}
-	if fmt.Sprint(seen) != "[services signin cloud]" {
-		t.Errorf("the steps shown: %v", seen)
+	if fmt.Sprint(seen) != "[google/services google/signin google/cloud]" {
+		t.Errorf("the steps: %v", seen)
 	}
 }
 
