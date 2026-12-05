@@ -124,6 +124,7 @@ func (s *gs) platformSignIn(p PlatformAuth, in *setup.Integration, n int) {
 		s.g.mu.Unlock()
 		s.Notify()
 	}()
+	defer hold("your Google sign-in, on Google's screens")() // the app is behind Google Play services' screens
 	// every scope each time: a token covers only the scopes asked (no include_granted_scopes here)
 	asked := append(append(s.scopes(), s.cloudScopes()...), identity...)
 	ctx, cancel := context.WithTimeout(context.Background(), PlatformWait)
