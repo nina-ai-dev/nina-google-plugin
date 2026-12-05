@@ -3,6 +3,7 @@ package creds
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -164,5 +165,71 @@ func TestUnion(t *testing.T) {
 	}
 	if m := Missing(nil, []string{"x"}); m != nil {
 		t.Fatalf("granted unknown: %v", m)
+	}
+}
+
+// fakePlatform: her phone's Google Play services (PROTOTYPE s-5621d2ba).
+type fakePlatform struct {
+	calls  []string
+	answer error
+	n      int
+}
+
+func (f *fakePlatform) Available() bool { return true }
+func (f *fakePlatform) Authorize(_ context.Context, scopes []string, interactive bool, account string) (string, []string, string, int, error) {
+	f.calls = append(f.calls, fmt.Sprintf("authorize interactive=%v account=%s scopes=%d", interactive, account, len(scopes)))
+	if f.answer != nil {
+		return "", nil, "", 0, f.answer
+	}
+	f.n++
+	return fmt.Sprintf("access-%d", f.n+1), scopes, account, 0, nil
+}
+func (f *fakePlatform) Clear(tok string) error { f.calls = append(f.calls, "clear "+tok); return nil }
+
+// A sign-in through Google Play services: kept without a refresh token; its access token cached until 5 minutes
+// before its end (50 minutes when not said), then the old one cleared and a silent authorization for the same account;
+// a silent one refused (consent_required): her setup says to sign in again; signing out clears the token.
+func TestPlatformSignIn(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	f := &fakePlatform{}
+	s := Open(filepath.Join(dir, "google-token.json"))
+	s.Now, s.Platform = func() time.Time { return now }, f
+	sc := []string{"https://www.googleapis.com/auth/calendar.events", "email"}
+	if err := s.SaveWithAccess(Token{Source: SourcePlay, ClientID: "android-id", Scopes: sc, Account: "ana@example.com"}, "access-1", 0); err != nil {
+		t.Fatal(err)
+	}
+	if a, err := s.AccessToken(context.Background()); a != "access-1" || err != nil || len(f.calls) != 0 {
+		t.Fatalf("cached: %s %v %v", a, err, f.calls)
+	}
+	now = now.Add(46 * time.Minute) // 50 minutes less 5: renewed
+	if a, err := s.AccessToken(context.Background()); a != "access-2" || err != nil {
+		t.Fatalf("renewed: %s %v", a, err)
+	}
+	if want := "clear access-1|authorize interactive=false account=ana@example.com scopes=2"; strings.Join(f.calls, "|") != want {
+		t.Fatalf("renewal: %v", f.calls)
+	}
+	if h := s.Health(context.Background()); h.State != "ok" || h.Account != "ana@example.com" {
+		t.Fatalf("health: %+v", h)
+	}
+	s2 := Open(s.Path) // a new start: the file alone (no refresh token) is a sign-in
+	s2.Platform = f
+	if tok := s2.Token(); tok == nil || tok.Source != SourcePlay {
+		t.Fatalf("reopened: %+v", tok)
+	}
+	now = now.Add(time.Hour)
+	f.answer = &PlatformError{Code: "consent_required", Msg: "the person must consent"}
+	h := s.Health(context.Background())
+	if h.State != "invalid_grant" || !strings.Contains(h.Detail, "consent_required") || h.Account != "ana@example.com" {
+		t.Fatalf("consent required: %+v", h)
+	}
+	f.answer = nil
+	s.AccessToken(context.Background())
+	f.calls = nil
+	if err := s.SignOut(context.Background()); err != nil || strings.Join(f.calls, "|") != "clear access-3" {
+		t.Fatalf("signed out: %v %v", err, f.calls)
+	}
+	if s.Token() != nil {
+		t.Fatal("still signed in")
 	}
 }

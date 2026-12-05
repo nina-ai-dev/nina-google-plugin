@@ -1,0 +1,105 @@
+package binding
+
+import (
+	"context"
+	"sync"
+	"time"
+
+	"github.com/nina-ai-dev/nina-google-plugin/creds"
+	"github.com/nina-ai-dev/nina-live/setup"
+)
+
+// Google's sign-in through the phone's own Google Play services (PROTOTYPE s-5621d2ba): the app's AuthorizationClient
+// shows Android's account sheet and Google's consent for Nina's Android client (NinaAndroidClientID, matched by the
+// app's package and signing certificate), and gives access tokens, no refresh token: renewed silently
+// (creds.Store.Platform). Without it (no Play services, the Fire, a desktop) her sign-in is the browser's loopback.
+
+// PlatformAuth is a device's own Google sign-in (nina-pocket registers an adapter over its playauth).
+type PlatformAuth = creds.Platform
+
+var (
+	pmu      sync.Mutex
+	platform PlatformAuth
+)
+
+// SetPlatformAuth registers the device's own Google sign-in (nil: none). Her setup asks it first when Available.
+func SetPlatformAuth(p PlatformAuth) {
+	pmu.Lock()
+	platform = p
+	pmu.Unlock()
+}
+
+// platformAuth is the device's sign-in registered (nil: none).
+func platformAuth() PlatformAuth {
+	pmu.Lock()
+	defer pmu.Unlock()
+	return platform
+}
+
+// platformAvailable is the device's sign-in when it can be used here now (nil: the browser's).
+func platformAvailable() PlatformAuth {
+	if p := platformAuth(); p != nil && p.Available() {
+		return p
+	}
+	return nil
+}
+
+// PlatformWait: how long her setup waits for the person on Google Play services' screens.
+var PlatformWait = 15 * time.Minute
+
+// platformSignIn asks the device's sign-in for Nina's scopes, the person in front (Android's account sheet, Google's
+// consent), and goes on as the browser's sign-in does; Google Play services unavailable or failing: the browser's
+// sign-in instead. It runs in its own goroutine (the person takes their time).
+func (s *gs) platformSignIn(p PlatformAuth, in *setup.Integration, n int) {
+	defer func() {
+		s.g.mu.Lock()
+		s.g.playing = false
+		s.g.mu.Unlock()
+		s.Notify()
+	}()
+	// every scope each time: a token covers only the scopes asked (no include_granted_scopes here)
+	asked := append(append(s.scopes(), s.cloudScopes()...), identity...)
+	ctx, cancel := context.WithTimeout(context.Background(), PlatformWait)
+	defer cancel()
+	tok, granted, acct, exp, err := p.Authorize(ctx, asked, true, "")
+	switch code := creds.PlatformCode(err); code {
+	case "":
+	case "canceled":
+		s.Record("setup", map[string]any{"verb": "signed_in", "ok": false, "detail": "android-play: canceled"})
+		s.StepResult("signin", setup.Result{Detail: "you closed Google's screen",
+			Hint: "The sign-in was not finished. Press Sign in to try again."})
+		return
+	default: // unavailable, failed (consent_required is not an interactive answer): the browser's sign-in
+		s.Record("setup", map[string]any{"verb": "signin", "integration": in.ID, "step": in.Steps[n].ID,
+			"detail": "android-play: " + code + ": the browser's sign-in instead"})
+		if err := s.startSignIn(in, n); err != nil {
+			s.StepResult("signin", setup.Result{Detail: "Google Play services' sign-in: " + code + "; " + err.Error()})
+		}
+		return
+	}
+	if len(granted) == 0 { // not said: what was asked
+		granted = asked
+	}
+	if l := s.lacking(granted, asked); len(l) > 0 {
+		p.Clear(tok)
+		s.signedInWith(setup.Result{Detail: "not allowed: " + joinComma(l),
+			Hint: "Some boxes on Google's consent screen were not ticked. Sign in again and allow all of them."})
+		return
+	}
+	old := s.store().Token()
+	nt := creds.Token{Source: creds.SourcePlay, ClientID: NinaAndroidClientID, Scopes: granted, Account: acct,
+		Granted: time.Now().UTC()}
+	if nt.Account == "" && old != nil {
+		nt.Account = old.Account
+	}
+	if old != nil && nt.Account == old.Account { // the person's projects: theirs still (the same account)
+		nt.QuotaProject, nt.Projects = old.QuotaProject, old.Projects
+	}
+	if err := s.store().SaveWithAccess(nt, tok, exp); err != nil {
+		s.signedInWith(setup.Result{Detail: "signed in, but the token could not be kept: " + err.Error()})
+		return
+	}
+	cctx, ccancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer ccancel()
+	s.signedInWith(s.afterSignIn(cctx, true, nt))
+}

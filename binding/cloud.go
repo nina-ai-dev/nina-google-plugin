@@ -64,7 +64,7 @@ func (s *gs) ninaClient() (client, bool) {
 
 // useNina: her sign-in is Nina's own client's (it is here, and Google has not refused it, nor the person skipped it)
 func (s *gs) useNina() bool {
-	if _, ok := s.ninaClient(); !ok {
+	if _, ok := s.ninaClient(); !ok && platformAvailable() == nil { // her phone's Google Play services: no client file needed
 		return false
 	}
 	s.g.mu.Lock()

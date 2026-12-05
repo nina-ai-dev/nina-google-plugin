@@ -6,10 +6,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nina-ai-dev/nina-google-plugin/creds"
 	"github.com/nina-ai-dev/nina-google-plugin/google"
 	"github.com/nina-ai-dev/nina-google-plugin/youtube"
 	"github.com/nina-ai-dev/nina-live/agenda"
-	"github.com/nina-ai-dev/nina-google-plugin/creds"
 	"github.com/nina-ai-dev/nina-live/plugin"
 )
 
@@ -64,6 +64,7 @@ func (g *Google) Wire(ctx context.Context, env plugin.Env, w *plugin.Wiring) err
 	if c.Endpoint != "" { // the SITL's fake Google
 		st.TokenURL, st.RevokeURL = c.Endpoint+"/token", c.Endpoint+"/revoke"
 	}
+	st.Platform = platformAuth() // a sign-in through her phone's Google Play services renews there
 	g.UseCreds(st)
 	if env.Last != nil {
 		if d := env.Last("setup", "services"); d != nil {

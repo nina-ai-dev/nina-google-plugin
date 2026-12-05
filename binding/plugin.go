@@ -43,6 +43,7 @@ type Google struct {
 
 	mu          sync.Mutex
 	signin      *signin
+	playing     bool         // the phone's Google Play services' sign-in waiting for the person (platform.go)
 	creds       *creds.Store // set by Wire (her config's token), else opened at the setup's Paths.Google
 	storeSet    *creds.Store // the credential store() has set up with the setup's endpoints
 	ninaRefused string       // why her sign-in is not Nina's own client's ("": it is): Google refused it, or the person skipped it
@@ -87,6 +88,9 @@ func (s *gs) store() *creds.Store {
 		if s.HTTP != nil {
 			c.HTTP = s.HTTP
 		}
+	}
+	if c.Platform == nil {
+		c.Platform = platformAuth()
 	}
 	s.g.mu.Unlock()
 	return c

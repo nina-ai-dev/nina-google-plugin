@@ -136,6 +136,9 @@ func (s *gs) servicesView() []map[string]any {
 	var out []map[string]any
 	for _, sv := range Services {
 		e := map[string]any{"id": sv.ID, "title": sv.Title, "why": sv.Why, "on": s.chose(sv.ID)}
+		if sv.ID == "gemini" && setup.ReadKey(s.P.Gemini) == "" { // no key of hers yet: wanted (wantGemini), made by her
+			e["on"], e["why"] = true, sv.Why+": I make its keys in your own Google projects"
+		}
 		if sv.Off != "" {
 			e["off"] = sv.Off
 		}
@@ -463,17 +466,8 @@ func (s *gs) exchange(c client, si *signin, q url.Values) setup.Result {
 	if old != nil && old.ClientID == c.ClientID { // include_granted_scopes: Google's answer has the earlier grant too; kept either way
 		granted = creds.Union(granted, old.Scopes)
 	}
-	var lacking []string
-	for _, sc := range s.scopes() {
-		if !contains(granted, sc) {
-			lacking = append(lacking, strings.TrimPrefix(sc, "https://www.googleapis.com/auth/"))
-		}
-	}
-	if contains(si.asked, cloudPlatform) && !contains(granted, cloudPlatform) {
-		lacking = append(lacking, "cloud-platform (Google Cloud: to make my keys in your projects)")
-	}
-	if len(lacking) > 0 {
-		return setup.Result{Detail: "not allowed: " + strings.Join(lacking, ", "),
+	if lacking := s.lacking(granted, si.asked); len(lacking) > 0 {
+		return setup.Result{Detail: "not allowed: " + joinComma(lacking),
 			Hint: "Some boxes on Google's consent page were not ticked. Sign in again and tick all of them."}
 	}
 	nt := creds.Token{ClientID: c.ClientID, ClientSecret: c.ClientSecret, RefreshToken: t.Refresh, Scopes: granted,
@@ -487,7 +481,29 @@ func (s *gs) exchange(c client, si *signin, q url.Values) setup.Result {
 	if err := s.store().Save(nt); err != nil {
 		return setup.Result{Detail: "signed in, but the token could not be kept: " + err.Error()}
 	}
-	if si.nina && nt.QuotaProject == "" && s.needsCloud() {
+	return s.afterSignIn(ctx, si.nina, nt)
+}
+
+// lacking: the chosen services' scopes, and Google Cloud's when asked, that the grant lacks (short names).
+func (s *gs) lacking(granted, asked []string) []string {
+	var lacking []string
+	for _, sc := range s.scopes() {
+		if !contains(granted, sc) {
+			lacking = append(lacking, strings.TrimPrefix(sc, "https://www.googleapis.com/auth/"))
+		}
+	}
+	if contains(asked, cloudPlatform) && !contains(granted, cloudPlatform) {
+		lacking = append(lacking, "cloud-platform (Google Cloud: to make my keys in your projects)")
+	}
+	return lacking
+}
+
+func joinComma(l []string) string { return strings.Join(l, ", ") }
+
+// afterSignIn: a sign-in kept (nt): her services checked, or, Nina's own client with no project of the person's yet,
+// once the cloud step has made them.
+func (s *gs) afterSignIn(ctx context.Context, nina bool, nt creds.Token) setup.Result {
+	if nina && nt.QuotaProject == "" && s.needsCloud() {
 		// Nina's own client, no project of the person's yet: her Calendar, Tasks and Photos are tried once the cloud
 		// step has made the person's tasks project (their quota there, not on Nina's sign-in project's)
 		d := "signed in"
@@ -648,7 +664,7 @@ func googleAct(ctx context.Context, s *gs, verb, arg string) (bool, error) {
 		if in, n, ok := s.Current(); ok && in.ID == "google" {
 			switch {
 			case in.Steps[n].ID == "signin" && s.ninaRefusal() == "":
-				if t := s.store().Token(); t == nil || t.ClientID != s.g.ClientID { // signed in with it already: on, as signed in
+				if t := s.store().Token(); t == nil || (t.ClientID != s.g.ClientID && t.Source != creds.SourcePlay) { // signed in with it already: on, as signed in
 					s.refuseNina("you skipped Nina's own sign-in")
 				}
 			case in.Steps[n].ID == "cloud" && s.cloudFailed() == "": // the keys made by her skipped: pasted ones instead
@@ -672,6 +688,20 @@ func googleAct(ctx context.Context, s *gs, verb, arg string) (bool, error) {
 		if !ok || in.Steps[n].Input != "signin" {
 			return false, nil // not on a sign-in step: the engine says so
 		}
+		if in.Steps[n].ID == "signin" { // Nina's own: the phone's Google Play services first, when there
+			if p := platformAvailable(); p != nil && s.useNina() {
+				s.stopSignIn()
+				s.g.mu.Lock()
+				already := s.g.playing
+				s.g.playing = true
+				s.g.mu.Unlock()
+				if !already {
+					s.Record("setup", map[string]any{"verb": "signin", "integration": in.ID, "step": in.Steps[n].ID, "via": "android-play"})
+					go s.platformSignIn(p, in, n)
+				}
+				return true, nil
+			}
+		}
 		return true, s.startSignIn(in, n)
 	}
 	return false, nil
@@ -687,7 +717,11 @@ func googleViewOf(s *gs, v map[string]any) {
 func clientsExtra(s *gs, a map[string]any) { a["clients"] = s.clients() }
 
 func signinExtra(s *gs, a map[string]any) {
+	s.g.mu.Lock() // the sign-ins' goroutines set them
+	defer s.g.mu.Unlock()
 	if s.g.signin != nil {
 		a["signin"] = map[string]any{"url": s.g.signin.url, "redirect": s.g.signin.redirect}
+	} else if s.g.playing {
+		a["signin"] = map[string]any{"via": creds.SourcePlay, "waiting": true} // Google's screens over her app
 	}
 }
