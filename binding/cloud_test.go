@@ -295,3 +295,68 @@ func TestABusyGeminiIsAGoodKey(t *testing.T) {
 		t.Fatalf("CONTROL: a bad key: %v", r)
 	}
 }
+
+// PROTOTYPE (s-5621d2ba; the maintainer, 2026-12-05). Her voice not wanted, Gmail chosen: the sign-in asks for
+// Gmail's scopes (read, drafts) and lets the person choose the account; the cloud step makes the tasks project alone
+// (Gemini, Calendar's and Gmail's APIs and their MCP servers) and its key, no voice key file; the keys she has then
+// work without a voice key.
+func TestNoVoiceAndGmail(t *testing.T) {
+	scope := strings.Join(append(Scopes, cloudPlatform), " ")
+	s, c, _, _, said := phone(t, scope)
+	do(t, s, "setup_add", s.KeysGuide())
+	do(t, s, "setup_services", "calendar,gmail,gemini")
+	do(t, s, "setup_next", "")
+	u := signIn(t, s)
+	if q := u.Query(); !strings.Contains(q.Get("scope"), "gmail.readonly") || !strings.Contains(q.Get("scope"), "gmail.compose") ||
+		q.Get("prompt") != "select_account consent" {
+		t.Fatalf("the sign-in's page: %v", q)
+	}
+	do(t, s, "setup_next", "")
+	r := waitResult(t, s)
+	c.mu.Lock()
+	var tasksProject string
+	for id, role := range c.projects {
+		if role == "tasks" {
+			tasksProject = id
+		}
+	}
+	en := strings.Join(c.enabled[tasksProject], ",")
+	creates := c.creates
+	c.mu.Unlock()
+	if r["ok"] != true || creates != 1 || !strings.Contains(fmt.Sprint(r["detail"]), "no voice wanted") {
+		t.Fatalf("the cloud step: %v (creates %d)", r, creates)
+	}
+	for _, api := range []string{"gmail.googleapis.com", "gmailmcp.googleapis.com", "calendarmcp.googleapis.com", "calendar-json.googleapis.com"} {
+		if !strings.Contains(en, api) {
+			t.Errorf("the tasks project's APIs lack %s: %s", api, en)
+		}
+	}
+	if _, err := os.Stat(s.P.Gemini); err == nil {
+		t.Error("a voice key written")
+	}
+	if b, _ := os.ReadFile(s.P.GeminiTasks); string(b) != newKey+"\n" {
+		t.Errorf("her tasks' key: %q", b)
+	}
+	if !strings.Contains(said(), "I made my Google Cloud project for my tasks") {
+		t.Errorf("said: %s", said())
+	}
+	if r := gOf[s].on(s).keysWork(context.Background()); !r.OK {
+		t.Errorf("her keys without a voice key: %v", r)
+	}
+}
+
+// The loopback's page: on Android, with the app's return address, it brings her app back (and a button); on a
+// desktop, the tab is closed by the person.
+func TestBackToTheApp(t *testing.T) {
+	SetReturnURL("nina-pocket://signed-in")
+	defer SetReturnURL("")
+	android := signedInPage("Signed in: ok.", "Mozilla/5.0 (Linux; Android 16; Pixel 8) Chrome/131.0 Mobile")
+	if !strings.Contains(android, `href="nina-pocket://signed-in"`) || !strings.Contains(android, `location.href="nina-pocket://signed-in"`) ||
+		!strings.Contains(android, "Back to Nina") {
+		t.Errorf("android: %s", android)
+	}
+	desk := signedInPage("Signed in: ok.", "Mozilla/5.0 (X11; Linux x86_64) Chrome/131.0")
+	if strings.Contains(desk, "nina-pocket:") || !strings.Contains(desk, "close this tab") {
+		t.Errorf("desktop: %s", desk)
+	}
+}

@@ -312,6 +312,8 @@ type Provision struct {
 	TasksAPIs []string
 	// YouTube: a YouTube Data API key too, in the tasks project
 	YouTube bool
+	// NoVoice: no voice project and key (her voice not wanted: her tasks' project and key alone)
+	NoVoice bool
 	// Progress: each step as it begins (her screens, her narration)
 	Progress func(step string)
 	// Known: the projects her setup made or found before (role → id): asked for first. Remember: each one as soon as
@@ -348,18 +350,21 @@ func (p *Provision) Run(ctx context.Context) (Provisioned, error) {
 		return &KeyMaker{HTTP: p.HTTP, Token: p.Token, Project: project, Poll: p.Poll, Base: p.Base, RetryFor: p.RetryFor, Logf: p.Logf}
 	}
 	none := km("")
-	say("finding or making the voice project")
-	voice, made, err := none.EnsureProject(ctx, "voice", "Nina voice", p.Known["voice"], VoiceKeyName)
-	if err != nil {
-		return out, fmt.Errorf("the voice project: %w", err)
+	var voice *Project
+	if !p.NoVoice {
+		say("finding or making the voice project")
+		v, made, err := none.EnsureProject(ctx, "voice", "Nina voice", p.Known["voice"], VoiceKeyName)
+		if err != nil {
+			return out, fmt.Errorf("the voice project: %w", err)
+		}
+		if p.Remember != nil {
+			p.Remember("voice", v.ProjectID)
+		}
+		if made {
+			out.Made = append(out.Made, v.ProjectID)
+		}
+		out.VoiceProject, voice = v.ProjectID, &v
 	}
-	if p.Remember != nil {
-		p.Remember("voice", voice.ProjectID)
-	}
-	if made {
-		out.Made = append(out.Made, voice.ProjectID)
-	}
-	out.VoiceProject = voice.ProjectID
 	say("finding or making the tasks project")
 	tasks, made, err := none.EnsureProject(ctx, "tasks", "Nina tasks", p.Known["tasks"], TasksKeyName)
 	if err != nil {
@@ -373,14 +378,16 @@ func (p *Provision) Run(ctx context.Context) (Provisioned, error) {
 	}
 	out.TasksProject = tasks.ProjectID
 
-	say("enabling Gemini in the voice project")
-	v := km(voice.ProjectID)
-	if err := v.Enable(ctx, Gemini, "apikeys.googleapis.com"); err != nil {
-		return out, fmt.Errorf("the voice project's APIs: %w", err)
-	}
-	say("making the voice key")
-	if out.VoiceKey, err = v.Key(ctx, VoiceKeyName, Gemini); err != nil {
-		return out, fmt.Errorf("the voice key: %w", err)
+	if voice != nil {
+		say("enabling Gemini in the voice project")
+		v := km(voice.ProjectID)
+		if err := v.Enable(ctx, Gemini, "apikeys.googleapis.com"); err != nil {
+			return out, fmt.Errorf("the voice project's APIs: %w", err)
+		}
+		say("making the voice key")
+		if out.VoiceKey, err = v.Key(ctx, VoiceKeyName, Gemini); err != nil {
+			return out, fmt.Errorf("the voice key: %w", err)
+		}
 	}
 	say("enabling Gemini and your services in the tasks project")
 	t := km(tasks.ProjectID)

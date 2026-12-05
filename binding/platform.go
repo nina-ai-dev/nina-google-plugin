@@ -44,6 +44,22 @@ func platformAvailable() PlatformAuth {
 	return nil
 }
 
+var returnTo string // guarded by pmu
+
+// SetReturnURL: the address that brings the app back from the browser after the loopback sign-in (nina-pocket's
+// nina-pocket://signed-in, its intent filter); "": none (a desktop: the tab is closed by the person).
+func SetReturnURL(u string) {
+	pmu.Lock()
+	returnTo = u
+	pmu.Unlock()
+}
+
+func returnURL() string {
+	pmu.Lock()
+	defer pmu.Unlock()
+	return returnTo
+}
+
 // PlatformWait: how long her setup waits for the person on Google Play services' screens.
 var PlatformWait = 15 * time.Minute
 

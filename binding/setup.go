@@ -42,14 +42,21 @@ const auth = "https://www.googleapis.com/auth/"
 // YouTube and Gemini are enabled by the step after it.
 var Services = []Service{
 	{ID: "calendar", Title: "Calendar", Why: "your events, and the ones she adds", Scopes: []string{auth + "calendar.events"},
-		Workspace: []string{"calendar-json.googleapis.com"}},
-	{ID: "tasks", Title: "Tasks", Why: "your lists and to-dos", Scopes: []string{auth + "tasks"}, Workspace: []string{"tasks.googleapis.com"}},
+		Workspace: []string{"calendar-json.googleapis.com", "calendarmcp.googleapis.com"}}, // her calls: Google's Calendar MCP server (package workspace)
+	{ID: "tasks", Title: "Tasks", Why: "your lists and to-dos", Scopes: []string{auth + "tasks"},
+		Workspace: []string{"tasks.googleapis.com", "tasksmcp.googleapis.com"}},
 	{ID: "photos", Title: "Photos", Why: "her albums, and the photos you pick for her screen",
 		Scopes: []string{auth + "photoslibrary.readonly.appcreateddata", auth + "photoslibrary.appendonly", auth + "photospicker.mediaitems.readonly"},
 		APIs:   []string{"photoslibrary.googleapis.com", "photospicker.googleapis.com"}},
 	{ID: "youtube", Title: "YouTube", Why: "videos found by search, on her screen", Key: true, APIs: []string{"youtube.googleapis.com"}},
-	{ID: "gemini", Title: "Gemini", Why: "her voice, her ears and her tasks", Key: true, APIs: []string{"generativelanguage.googleapis.com"}},
-	{ID: "gmail", Title: "Gmail", Why: "your mail", Off: "not yet: Google keeps sending mail for its partners"},
+	{ID: "gemini", Title: "Gemini", Why: "her tasks: what she thinks and answers with", Key: true, APIs: []string{"generativelanguage.googleapis.com"}},
+	// her voice is optional (the maintainer, 2026-12-05): without it no voice project or key is made, and she starts with
+	// her microphone off (nina-live: her tasks' key alone)
+	{ID: "voice", Title: "Her voice (Gemini Live)", Why: "talking with her; optional: a project and key of its own, and without it you type to her", Key: true},
+	// Gmail through Google's Gmail MCP server (package workspace: her search, reading and drafts; never sending): restricted
+	// scopes, which Google allows an unverified app (under 100 users) behind its warning (the maintainer, 2026-12-05)
+	{ID: "gmail", Title: "Gmail", Why: "your mail: she reads it and writes drafts, never sends (Google warns that Nina's app is not verified yet)",
+		Scopes: []string{auth + "gmail.readonly", auth + "gmail.compose"}, Workspace: []string{"gmail.googleapis.com", "gmailmcp.googleapis.com"}},
 }
 
 // Scopes are every service's permissions (nina-google-auth's sign-in: all of them).
@@ -136,8 +143,8 @@ func (s *gs) servicesView() []map[string]any {
 	var out []map[string]any
 	for _, sv := range Services {
 		e := map[string]any{"id": sv.ID, "title": sv.Title, "why": sv.Why, "on": s.chose(sv.ID)}
-		if sv.ID == "gemini" && setup.ReadKey(s.P.Gemini) == "" { // no key of hers yet: wanted (wantGemini), made by her
-			e["on"], e["why"] = true, sv.Why+": I make its keys in your own Google projects"
+		if sv.ID == "gemini" && s.noGeminiKey() { // no key of hers yet: wanted (wantGemini), made by her
+			e["on"], e["why"] = true, sv.Why+": she needs it, and I make its key in your own Google projects"
 		}
 		if sv.Off != "" {
 			e["off"] = sv.Off
@@ -316,7 +323,7 @@ func (s *gs) startSignIn(in *setup.Integration, n int) error {
 		auth = c.AuthURI
 	}
 	si.url = auth + "?" + setup.Query("client_id", c.ClientID, "redirect_uri", si.redirect, "response_type", "code",
-		"scope", strings.Join(si.asked, " "), "access_type", "offline", "prompt", "consent", "include_granted_scopes", "true",
+		"scope", strings.Join(si.asked, " "), "access_type", "offline", "prompt", "select_account consent", "include_granted_scopes", "true",
 		"state", si.state, "code_challenge", base64.RawURLEncoding.EncodeToString(sum[:]), "code_challenge_method", "S256")
 	si.srv = &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" || r.URL.Query().Get("state") != si.state {
@@ -325,7 +332,7 @@ func (s *gs) startSignIn(in *setup.Integration, n int) error {
 		}
 		msg := s.signedIn(c, si, r.URL.Query())
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprintf(w, "<!doctype html><meta name=viewport content='width=device-width'><body style='font:18px system-ui;padding:2em'>%s<p>You can close this tab: Nina goes on.</body>", htmlEscape(msg))
+		fmt.Fprint(w, signedInPage(msg, r.UserAgent()))
 		go func() { time.Sleep(500 * time.Millisecond); s.stopSignIn() }()
 	}), ReadHeaderTimeout: 10 * time.Second}
 	s.g.mu.Lock()
@@ -445,7 +452,7 @@ func (s *gs) exchange(c client, si *signin, q url.Values) setup.Result {
 		"redirect_uri": {si.redirect}, "grant_type": {"authorization_code"}, "code_verifier": {si.verifier}}
 	req, _ := http.NewRequestWithContext(ctx, "POST", tokenURL, strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	resp, err := s.HTTP.Do(req)
+	resp, err := s.http().Do(req)
 	if err != nil {
 		return setup.Result{Detail: "Google's token service is not reachable: " + err.Error()}
 	}
@@ -536,7 +543,7 @@ func checkGoogle(ctx context.Context, s *gs, _ string) setup.Result {
 // googleAPIs: Calendar, Tasks and Photos called with her credential (what each said).
 func (s *gs) googleAPIs(ctx context.Context) setup.Result {
 	g := google.FromSource(s.store())
-	g.HTTP = s.HTTP
+	g.HTTP = s.http()
 	// her tasks project just made: its owner's permission to carry the calls' quota propagates for minutes (live,
 	// 2026-12-05): a refused call waits a little, then goes on the sign-in client's quota, rather than failing her check
 	g.QuotaWaits, g.Logf = s.g.QuotaWaits, log.Printf
@@ -724,4 +731,16 @@ func signinExtra(s *gs, a map[string]any) {
 	} else if s.g.playing {
 		a["signin"] = map[string]any{"via": creds.SourcePlay, "waiting": true} // Google's screens over her app
 	}
+}
+
+// signedInPage is the loopback's answer in the person's browser. On Android, with the app's return address set
+// (SetReturnURL), it brings her app back after a moment, a "Back to Nina" button if the browser does not; elsewhere
+// (a desktop) the tab can be closed.
+func signedInPage(msg, userAgent string) string {
+	head := "<!doctype html><meta name=viewport content='width=device-width'><body style='font:18px system-ui;padding:2em'>" + htmlEscape(msg)
+	if u := returnURL(); u != "" && strings.Contains(userAgent, "Android") {
+		return head + fmt.Sprintf("<p><a id=back href=\"%s\" style='display:inline-block;padding:.8em 1.4em;border-radius:.6em;background:#1a73e8;color:#fff;text-decoration:none'>Back to Nina</a>"+
+			"<script>setTimeout(function(){location.href=%q},800)</script></body>", htmlEscape(u), u)
+	}
+	return head + "<p>You can close this tab: Nina goes on.</body>"
 }

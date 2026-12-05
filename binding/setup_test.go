@@ -288,10 +288,10 @@ func TestTheProjectInOneStep(t *testing.T) {
 func TestTheGoogleSignIn(t *testing.T) {
 	s, dir, said := machine(t, strings.Join(Scopes[:5], " "))
 	do(t, s, "setup_add", "google")
-	if r := active(s)["result"].(map[string]any); r["ok"] != true || r["detail"] != "chosen: Calendar, Tasks, Photos" {
+	if r := active(s)["result"].(map[string]any); r["ok"] != true || r["detail"] != "chosen: Calendar, Tasks, Photos, Her voice (Gemini Live)" {
 		t.Errorf("the services chosen by default: %v", r)
 	}
-	if (*said)[0] != "You chose Calendar, Tasks and Photos. Press Next to keep it." {
+	if (*said)[0] != "You chose Calendar, Tasks, Photos and Her voice (Gemini Live). Press Next to keep it." {
 		t.Errorf("said: %q", *said)
 	}
 	do(t, s, "setup_next", "")
@@ -363,13 +363,14 @@ func TestTheGoogleSignIn(t *testing.T) {
 }
 
 // TestChoosingServices: the steps follow the choice: no Photos, no sign-in for Photos' scopes; YouTube and
-// Gemini: their APIs and one key, written for YouTube and not over the Gemini key she has; Gmail not offered.
+// Gemini: their APIs and one key, written for YouTube and not over the Gemini key she has; Gmail offered (its MCP
+// server), an unknown service refused.
 func TestChoosingServices(t *testing.T) {
 	s, dir, _ := machine(t, "")
-	if _, err := s.Action("setup_services", "calendar,gmail"); err == nil || !strings.Contains(err.Error(), "partners") {
-		t.Errorf("gmail chosen: %v", err)
+	if _, err := s.Action("setup_services", "calendar,fax"); err == nil || !strings.Contains(err.Error(), "no Google service") {
+		t.Errorf("fax chosen: %v", err)
 	}
-	if got := gOf[s].Chosen(); fmt.Sprint(got) != "[calendar tasks photos]" {
+	if got := gOf[s].Chosen(); fmt.Sprint(got) != "[calendar tasks photos voice]" {
 		t.Errorf("a refused choice changed it: %v", got)
 	}
 	do(t, s, "setup_services", "calendar, youtube,gemini")
@@ -409,11 +410,11 @@ func TestChoosingServices(t *testing.T) {
 	for _, e := range v["google_services"].([]any) {
 		m := e.(map[string]any)
 		on[m["id"].(string)] = m["on"] == true
-		if m["id"] == "gmail" && m["off"] == nil {
-			t.Error("gmail offered")
+		if m["id"] == "gmail" && m["off"] != nil {
+			t.Error("gmail not offered")
 		}
 	}
-	if fmt.Sprint(on) != "map[calendar:true gemini:true gmail:false photos:false tasks:false youtube:true]" {
+	if fmt.Sprint(on) != "map[calendar:true gemini:true gmail:false photos:false tasks:false voice:false youtube:true]" {
 		t.Errorf("services view: %v", on)
 	}
 }

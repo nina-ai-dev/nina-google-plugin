@@ -7,6 +7,7 @@ package binding
 
 import (
 	"context"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -43,6 +44,7 @@ type Google struct {
 
 	mu          sync.Mutex
 	signin      *signin
+	hc, hcBase  *http.Client // the setup's client with her Google calls logged (calllog.go), and the one it wraps
 	playing     bool         // the phone's Google Play services' sign-in waiting for the person (platform.go)
 	creds       *creds.Store // set by Wire (her config's token), else opened at the setup's Paths.Google
 	storeSet    *creds.Store // the credential store() has set up with the setup's endpoints
@@ -55,7 +57,7 @@ type Google struct {
 
 // New is the plugin with its defaults: the sign-in on port 8765, Calendar, Tasks and Photos chosen.
 func New() *Google {
-	return &Google{SignInPort: 8765, chosen: []string{"calendar", "tasks", "photos"},
+	return &Google{SignInPort: 8765, chosen: []string{"calendar", "tasks", "photos", "voice"},
 		ClientID: NinaDesktopClientID, ClientFiles: NinaClientFiles}
 }
 
@@ -71,6 +73,7 @@ func (g *Google) on(s *setup.Setup) *gs { return &gs{s, g} }
 
 // store is her credential with the setup's endpoints (the SITL's or a test's fake Google).
 func (s *gs) store() *creds.Store {
+	hc := s.http()
 	s.g.mu.Lock()
 	if s.g.creds == nil {
 		s.g.creds = creds.Open(setup.Expand(s.P.Google))
@@ -85,9 +88,7 @@ func (s *gs) store() *creds.Store {
 		if s.E.GoogleRevoke != "" {
 			c.RevokeURL = s.E.GoogleRevoke
 		}
-		if s.HTTP != nil {
-			c.HTTP = s.HTTP
-		}
+		c.HTTP = hc
 	}
 	if c.Platform == nil {
 		c.Platform = platformAuth()
@@ -181,8 +182,8 @@ func (g *Google) Integrations() []setup.Integration {
 			Close: func(s *setup.Setup) { g.on(s).stopSignIn() },
 			Steps: []setup.Step{
 				{ID: "services", Title: "What I may use", Input: "services",
-					Text:  "Tick the Google services I may use. Gmail is not available yet.",
-					Say:   "Choose which of your Google services I may use, then press Next. Gmail is not available yet: Google keeps sending mail for its partners.",
+					Text:  "Tick the Google services I may use. Her voice is optional.",
+					Say:   "Choose which of your Google services I may use, then press Next. My voice is optional: without it, you type to me.",
 					Check: chk(checkServices)},
 				// PROTOTYPE (s-5621d2ba): Nina's own client, nothing to copy; the person's own client is the fallback below
 				{ID: "signin", Title: "Sign in with Google", Input: "signin", When: when(func(s *gs) bool { return s.needsSignIn() && s.useNina() }),
@@ -210,9 +211,9 @@ func (g *Google) Integrations() []setup.Integration {
 					Say:   "Press Sign in with Google, choose your account and allow every box. If Google says the app is not verified, press Advanced, then Go to Nina.",
 					Check: chk(checkGoogle)},
 				{ID: "cloud", Title: "My keys, in your projects", Input: "cloud", When: when((*gs).needsCloud), URL: "https://console.cloud.google.com/",
-					Text: "I make two Google Cloud projects of yours, one for my voice and one for my tasks, and a Gemini key in each. Wait here.",
-					Say: "Now I make two Google Cloud projects in your account, one for my voice and one for my tasks, so each has its own quota, " +
-						"and a Gemini key in each. It takes a minute or two: stay here, I tell you when it is done.",
+					Text: "I make a Google Cloud project of yours for my tasks, and one for my voice if you chose it, with a Gemini key in each. Wait here.",
+					Say: "Now I make a Google Cloud project in your account for my tasks, and one for my voice if you chose it, so each has its own quota, " +
+						"with a Gemini key in each. It takes a minute or two: stay here, I tell you when it is done.",
 					Check: chk(checkCloud)},
 				{ID: "key", Title: "An API key", Input: "secret", When: when(func(s *gs) bool { return s.needsCloud() && s.cloudFailed() != "" }),
 					Page: func(st *setup.Setup) string {
