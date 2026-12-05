@@ -32,7 +32,66 @@ type Token struct {
 	Scopes       []string  `json:"scopes,omitempty"`
 	Account      string    `json:"account,omitempty"`
 	Granted      time.Time `json:"granted,omitempty"`
+	// QuotaProject: the person's own project her Google calls count on (x-goog-user-project): her tasks project, made
+	// by her setup (PROTOTYPE s-5621d2ba); "": the OAuth client's project (the person's own client's: as before)
+	QuotaProject string `json:"quota_project,omitempty"`
+	// Projects: the person's projects her setup made or found (role → id: voice, tasks), asked for by id first on a
+	// later run (Resource Manager's search is eventually consistent: a project made seconds ago is not in it yet)
+	Projects map[string]string `json:"projects,omitempty"`
+	// Source: "" (an OAuth client's refresh token) or SourcePlay (her phone's Google Play services: no refresh token, no
+	// secret; its access tokens renewed by a silent authorization through Store.Platform; PROTOTYPE s-5621d2ba)
+	Source string `json:"source,omitempty"`
 }
+
+// SourcePlay: a sign-in through Google Play services' AuthorizationClient (Nina's Android client, matched by the app's
+// package and certificate).
+const SourcePlay = "android-play"
+
+// Platform is a device's own Google sign-in (her phone's Google Play services, through the app; nina-pocket registers
+// one): access tokens for scopes, no refresh token. Authorize with interactive shows Google's account sheet and consent;
+// without it only a grant already given answers (else a PlatformError "consent_required"). account: the address signed
+// in before ("": Google asks). expiresIn: seconds (0: not said). Clear forgets a token (Play services would hand it back).
+type Platform interface {
+	Available() bool
+	Authorize(ctx context.Context, scopes []string, interactive bool, account string) (token string, granted []string, acct string, expiresIn int, err error)
+	Clear(token string) error
+}
+
+// PlatformError is a platform sign-in that gave no token: Code "unavailable" (no Google Play services), "consent_required"
+// (a silent authorization that needs the person), "canceled" (the person closed Google's screen), "failed" (else).
+type PlatformError struct{ Code, Msg string }
+
+func (e *PlatformError) Error() string {
+	return "Google Play services' sign-in: " + e.Code + ": " + e.Msg
+}
+
+// PlatformCode is a platform error's code: a PlatformError's, an error's PlatformCode() or Code field's as said in its
+// text ("…: CODE: …", nina-pocket's playauth.Error); "failed" for any other error, "" for none.
+func PlatformCode(err error) string {
+	if err == nil {
+		return ""
+	}
+	var pe *PlatformError
+	if errors.As(err, &pe) {
+		return pe.Code
+	}
+	var c interface{ PlatformCode() string }
+	if errors.As(err, &c) {
+		return c.PlatformCode()
+	}
+	for _, code := range []string{"unavailable", "consent_required", "canceled", "failed"} {
+		if strings.Contains(err.Error(), ": "+code+":") || strings.HasSuffix(err.Error(), ": "+code) {
+			return code
+		}
+	}
+	return "failed"
+}
+
+// ErrConsentRequired: her phone's sign-in needs the person again (a silent renewal refused): as invalid_grant.
+var ErrConsentRequired = fmt.Errorf("Google Play services needs you to sign in again (consent_required): %w", ErrInvalidGrant)
+
+// PlatformLifetime: a platform token's life when not said; it is renewed PlatformMargin before its end.
+var PlatformLifetime, PlatformMargin = 50 * time.Minute, 5 * time.Minute
 
 // Health is what the setup shows of the credential (nothing secret).
 type Health struct {
@@ -53,6 +112,8 @@ type Store struct {
 	Now                 func() time.Time
 	// Want: the scopes the person's choice needs (the setup sets it): one not granted is scope_missing
 	Want func() []string
+	// Platform: her device's own sign-in (Google Play services), for a token whose Source is SourcePlay
+	Platform Platform
 
 	mu     sync.Mutex
 	tok    *Token
@@ -101,7 +162,7 @@ func (s *Store) load() (*Token, error) {
 	if err := json.Unmarshal(b, &t); err != nil {
 		return nil, fmt.Errorf("creds: %s: %w", s.Path, err)
 	}
-	if t.RefreshToken == "" || t.ClientID == "" {
+	if t.ClientID == "" || (t.RefreshToken == "" && t.Source != SourcePlay) {
 		return nil, ErrNone
 	}
 	s.tok, s.mtime, s.access, s.last = &t, st.ModTime(), "", nil
@@ -130,6 +191,9 @@ func (s *Store) AccessToken(ctx context.Context) (string, error) {
 	}
 	if s.access != "" && s.Now().Before(s.until) {
 		return s.access, nil
+	}
+	if t.Source == SourcePlay {
+		return s.platformToken(ctx, t)
 	}
 	form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {t.RefreshToken},
 		"client_id": {t.ClientID}, "client_secret": {t.ClientSecret}}
@@ -172,6 +236,70 @@ func (s *Store) AccessToken(ctx context.Context) (string, error) {
 	return s.access, nil
 }
 
+// platformToken: a new access token from her phone's Google Play services, silently (the old one cleared first: it
+// would come back). Under mu.
+func (s *Store) platformToken(ctx context.Context, t *Token) (string, error) {
+	if s.Platform == nil {
+		s.last = errors.New("this sign-in is her phone's (Google Play services), not available here")
+		return "", s.last
+	}
+	if s.access != "" {
+		s.Platform.Clear(s.access)
+		s.access = ""
+	}
+	if t.Account == "" { // never silently for no account: Play services would answer with its default one (the Pixel, build 58)
+		s.last = ErrConsentRequired
+		return "", s.last
+	}
+	tok, _, acct, exp, err := s.Platform.Authorize(ctx, t.Scopes, false, t.Account)
+	if err != nil {
+		if PlatformCode(err) == "consent_required" {
+			s.last = ErrConsentRequired
+		} else {
+			s.last = fmt.Errorf("Google Play services: %w", err)
+		}
+		return "", s.last
+	}
+	if acct != "" && !strings.EqualFold(acct, t.Account) { // another account's token: not used
+		s.Platform.Clear(tok)
+		s.last = fmt.Errorf("Google Play services gave the token of %s, not of %s: %w", acct, t.Account, ErrConsentRequired)
+		return "", s.last
+	}
+	s.setAccess(tok, exp)
+	return tok, nil
+}
+
+// ForgetAccess drops the cached access token (at Google Play services too, for a phone's): a new sign-in never uses an
+// earlier one.
+func (s *Store) ForgetAccess() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.access != "" && s.Platform != nil {
+		s.Platform.Clear(s.access)
+	}
+	s.access, s.until = "", time.Time{}
+}
+
+// setAccess caches an access token for its life (expiresIn seconds; 0: PlatformLifetime) less PlatformMargin. Under mu.
+func (s *Store) setAccess(tok string, expiresIn int) {
+	life := PlatformLifetime
+	if expiresIn > 0 {
+		life = time.Duration(expiresIn) * time.Second
+	}
+	s.access, s.until, s.last = tok, s.Now().Add(life-PlatformMargin), nil
+}
+
+// SaveWithAccess keeps a sign-in that came with its access token (her phone's: no refresh token), the token cached.
+func (s *Store) SaveWithAccess(t Token, access string, expiresIn int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.writeLocked(t, true); err != nil {
+		return err
+	}
+	s.setAccess(access, expiresIn)
+	return nil
+}
+
 // Health checks the credential: a refresh (cheap: one token call, cached for its hour) and the scopes.
 func (s *Store) Health(ctx context.Context) Health {
 	_, err := s.AccessToken(ctx)
@@ -182,7 +310,7 @@ func (s *Store) Health(ctx context.Context) Health {
 	case errors.Is(err, ErrNone):
 		return Health{State: "none", Detail: "not signed in yet"}
 	case errors.Is(err, ErrInvalidGrant):
-		h := Health{State: "invalid_grant", Detail: ErrInvalidGrant.Error()}
+		h := Health{State: "invalid_grant", Detail: err.Error()} // (her phone's: consent_required)
 		if t != nil {
 			h.Account, h.Granted = t.Account, t.Granted
 		}
@@ -266,6 +394,16 @@ func (s *Store) SignOut(ctx context.Context) error {
 		return err
 	}
 	var revokeErr error
+	if t.Source == SourcePlay { // her phone's: its token forgotten by Google Play services (no revocation yet)
+		if s.Platform != nil && s.access != "" {
+			s.Platform.Clear(s.access)
+		}
+		if err := os.Rename(s.Path, s.Path+".prev"); err != nil {
+			return err
+		}
+		s.tok, s.access, s.last = nil, "", nil
+		return nil
+	}
 	req, _ := http.NewRequestWithContext(ctx, "POST", s.RevokeURL, strings.NewReader(url.Values{"token": {t.RefreshToken}}.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	if resp, err := s.HTTP.Do(req); err != nil {
@@ -283,6 +421,61 @@ func (s *Store) SignOut(ctx context.Context) error {
 	return revokeErr
 }
 
+// QuotaProject is the project her calls count on ("": the client's); it satisfies google.QuotaSource.
+func (s *Store) QuotaProject() string {
+	if t := s.Token(); t != nil {
+		return t.QuotaProject
+	}
+	return ""
+}
+
+// SetQuotaProject keeps the project her calls count on in her credential's file.
+func (s *Store) SetQuotaProject(project string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, err := s.load()
+	if err != nil {
+		return err
+	}
+	if t.QuotaProject == project {
+		return nil
+	}
+	n := *t
+	n.QuotaProject = project
+	return s.writeKeepingAccess(n)
+}
+
+// RememberProject keeps a project of hers (role → id) in her credential's file.
+func (s *Store) RememberProject(role, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, err := s.load()
+	if err != nil {
+		return err
+	}
+	if t.Projects[role] == id {
+		return nil
+	}
+	n := *t
+	n.Projects = map[string]string{}
+	for k, v := range t.Projects {
+		n.Projects[k] = v
+	}
+	n.Projects[role] = id
+	return s.writeKeepingAccess(n)
+}
+
+// writeKeepingAccess: the same sign-in with more said about it: its access token stays good (her phone's has no
+// refresh token: a new one would be a silent authorization). Under mu.
+func (s *Store) writeKeepingAccess(t Token) error {
+	access, until := s.access, s.until
+	if err := s.writeLocked(t, false); err != nil {
+		return err
+	}
+	s.access, s.until = access, until
+	return nil
+}
+
 // Transport adds the access token to each request (an http.Client for a Google API).
 func (s *Store) Transport(base http.RoundTripper) http.RoundTripper {
 	if base == nil {
@@ -295,6 +488,9 @@ func (s *Store) Transport(base http.RoundTripper) http.RoundTripper {
 		}
 		r = r.Clone(r.Context())
 		r.Header.Set("Authorization", "Bearer "+tok)
+		if q := s.QuotaProject(); q != "" {
+			r.Header.Set("x-goog-user-project", q)
+		}
 		return base.RoundTrip(r)
 	})
 }

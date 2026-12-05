@@ -10,8 +10,6 @@ package google
 import (
 	"context"
 	"fmt"
-	"io"
-	"net/http"
 	"net/url"
 	"strings"
 	"time"
@@ -103,21 +101,14 @@ func (c *Client) PickedItems(ctx context.Context, id string) ([]Picked, error) {
 
 // Download is a picked photo's bytes (its base URL with =d: the original), with her token.
 func (c *Client) Download(ctx context.Context, p Picked) ([]byte, error) {
-	tok, err := c.token(ctx)
+	code, status, b, err := c.send(ctx, "GET", p.URL+"=d", nil, nil, 64<<20)
 	if err != nil {
 		return nil, err
 	}
-	req, _ := http.NewRequestWithContext(ctx, "GET", p.URL+"=d", nil)
-	req.Header.Set("Authorization", "Bearer "+tok)
-	resp, err := c.HTTP.Do(req)
-	if err != nil {
-		return nil, err
+	if code >= 300 {
+		return nil, fmt.Errorf("google: the picked photo %s: %s", p.Name, status)
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("google: the picked photo %s: %s", p.Name, resp.Status)
-	}
-	return io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+	return b, nil
 }
 
 // EndPicking deletes the session (Google asks for it once its items are taken).
