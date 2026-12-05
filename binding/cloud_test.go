@@ -257,6 +257,11 @@ func TestCloudTermsFirst(t *testing.T) {
 	do(t, s, "setup_add", "google")
 	do(t, s, "setup_next", "")
 	signIn(t, s)
+	for _, e := range view(s)["integrations"].([]any) { // no page ahead: the cloud step opens none until the terms refuse
+		if m := e.(map[string]any); m["id"] == "google" && strings.Contains(fmt.Sprint(m["pages"]), "console.cloud.google.com") {
+			t.Errorf("a console page ahead before the terms refused: %v", m["pages"])
+		}
+	}
 	do(t, s, "setup_next", "")
 	r := waitResult(t, s)
 	if r["ok"] != false || !strings.Contains(fmt.Sprint(r["detail"]), "terms of service") || !strings.Contains(fmt.Sprint(r["hint"]), "accept") {

@@ -210,7 +210,15 @@ func (g *Google) Integrations() []setup.Integration {
 					Text:  "Sign in: allow every box. If it says the app is not verified: Advanced, Go to Nina.",
 					Say:   "Press Sign in with Google, choose your account and allow every box. If Google says the app is not verified, press Advanced, then Go to Nina.",
 					Check: chk(checkGoogle)},
-				{ID: "cloud", Title: "My keys, in your projects", Input: "cloud", When: when((*gs).needsCloud), URL: "https://console.cloud.google.com/",
+				{ID: "cloud", Title: "My keys, in your projects", Input: "cloud", When: when((*gs).needsCloud),
+					// Google Cloud's console only to accept its terms (the one failure the person fixes there); else no page:
+					// "Next" after the sign-in opened the console's home (the maintainer on the local harness, 2026-12-05)
+					Page: func(st *setup.Setup) string {
+						if strings.Contains(g.on(st).cloudFailed(), "terms of service") {
+							return "https://console.cloud.google.com/"
+						}
+						return ""
+					},
 					Text: "I make a Google Cloud project of yours for my tasks, and one for my voice if you chose it, with a Gemini key in each. Wait here.",
 					Say: "Now I make a Google Cloud project in your account for my tasks, and one for my voice if you chose it, so each has its own quota, " +
 						"with a Gemini key in each. It takes a minute or two: stay here, I tell you when it is done.",
