@@ -37,6 +37,8 @@ jobs:
       - uses: actions/checkout@v4
         with: {repository: nina-ai-dev/nina-narratives, ref: main, path: nina-narratives}
       - uses: actions/checkout@v4
+        with: {repository: nina-ai-dev/nina-household-plugin, ref: main, path: nina-household-plugin}   # the home's interface and map (devices/iface, shared link there)
+      - uses: actions/checkout@v4
         with: {repository: nina-ai-dev/nina-ha-plugin, ref: main, path: nina-ha-plugin}
       - uses: actions/checkout@v4
         with: {repository: metis-lang-dev/metis-lang, ref: '${{ env.PIN_METIS_LANG }}', path: perotheia-packages/metis-lang}
