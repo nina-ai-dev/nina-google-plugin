@@ -32,8 +32,8 @@ type KeyMaker struct {
 	// RetryFor: how long a call Google refuses for now (a project or an API just made: 403, 404, 429, 5xx) is tried
 	// again (0: 90 s); a project's terms not accepted, a bad request: at once
 	RetryFor time.Duration
-
-	noUserProject bool // x-goog-user-project left out (the project cannot carry the quota of its own Service Usage call yet)
+	// Logf: a call sent again without x-goog-user-project (nil: none)
+	Logf func(format string, args ...any)
 }
 
 func (k *KeyMaker) base(svc string) string {
@@ -43,7 +43,23 @@ func (k *KeyMaker) base(svc string) string {
 	return "https://" + svc + ".googleapis.com"
 }
 
+// do is one call. With a project, x-goog-user-project names it (its quota); a project just made refuses that for a
+// few minutes (403: the caller lacks serviceusage.services.use on it while the owner's permission propagates; or its
+// Service Usage API is not on yet): the same call is sent again without the header, its quota then the sign-in client's
+// project's (Nina's: only these one-time setup calls), and said in the log (live, 2026-12-05).
 func (k *KeyMaker) do(ctx context.Context, method, url string, body any, out any) error {
+	err := k.do1(ctx, method, url, body, out, k.Project != "")
+	if k.Project != "" && UserProjectRefused(err) {
+		if k.Logf != nil {
+			k.Logf("google: %s %s: project %s cannot carry the call's quota yet (%s): sent again without x-goog-user-project",
+				method, strings.SplitN(url, "?", 2)[0], k.Project, reasonOf(err))
+		}
+		err = k.do1(ctx, method, url, body, out, false)
+	}
+	return err
+}
+
+func (k *KeyMaker) do1(ctx context.Context, method, url string, body any, out any, userProject bool) error {
 	var r io.Reader
 	if body != nil {
 		b, _ := json.Marshal(body)
@@ -54,7 +70,7 @@ func (k *KeyMaker) do(ctx context.Context, method, url string, body any, out any
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+k.Token)
-	if k.Project != "" && !k.noUserProject {
+	if userProject {
 		req.Header.Set("x-goog-user-project", k.Project)
 	}
 	if body != nil {
@@ -117,20 +133,11 @@ func (k *KeyMaker) wait(ctx context.Context, svc, version string, op operation) 
 }
 
 // Enable turns the APIs on in the project (those on already: no change).
-// A project just made may not carry the quota of its own Service Usage call yet (its Service Usage API not on): the
-// call is made again without x-goog-user-project (on the sign-in client's project's quota).
 func (k *KeyMaker) Enable(ctx context.Context, services ...string) error {
 	return k.retry(ctx, func() error {
 		var op operation
 		err := k.do(ctx, "POST", k.base("serviceusage")+"/v1/projects/"+k.Project+"/services:batchEnable",
 			map[string]any{"serviceIds": services}, &op)
-		if e, ok := err.(*APIError); ok && k.Project != "" && !k.noUserProject && e.Code == 403 &&
-			(e.Reason == "USER_PROJECT_DENIED" || (e.Reason == "SERVICE_DISABLED" && strings.Contains(e.Message, "serviceusage"))) {
-			k.noUserProject = true
-			defer func() { k.noUserProject = false }()
-			err = k.do(ctx, "POST", k.base("serviceusage")+"/v1/projects/"+k.Project+"/services:batchEnable",
-				map[string]any{"serviceIds": services}, &op)
-		}
 		if err != nil {
 			return err
 		}

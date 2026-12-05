@@ -37,6 +37,9 @@ type Google struct {
 	// operations' polling and its retries (0: google.KeyMaker's)
 	CloudBase             map[string]string
 	CloudPoll, CloudRetry time.Duration
+	// QuotaWaits: her setup's check of her services: a call refused for her quota project waits each, then goes without
+	// it (nil: 1 s, 2 s)
+	QuotaWaits []time.Duration
 
 	mu          sync.Mutex
 	signin      *signin

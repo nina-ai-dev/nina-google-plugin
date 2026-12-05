@@ -41,6 +41,15 @@ func newCloud(t *testing.T) (*cloud, *httptest.Server) {
 		case strings.HasPrefix(p, "/calendar/"):
 			c.quota = append(c.quota, r.Header.Get("x-goog-user-project"))
 			fmt.Fprint(w, `{"items":[]}`)
+		case r.Method == "GET" && strings.HasPrefix(p, "/v3/projects/"):
+			id := strings.TrimPrefix(p, "/v3/projects/")
+			role, ok := c.projects[id]
+			if !ok {
+				w.WriteHeader(403)
+				fmt.Fprint(w, `{"error":{"code":403,"status":"PERMISSION_DENIED","message":"not there"}}`)
+				return
+			}
+			fmt.Fprintf(w, `{"name":"projects/1","projectId":%q,"state":"ACTIVE","labels":{"nina":%q}}`, id, role)
 		case p == "/v3/projects:search":
 			role := strings.TrimPrefix(r.URL.Query().Get("query"), "labels.nina:")
 			var out []map[string]any
@@ -177,6 +186,9 @@ func TestNothingToCopy(t *testing.T) {
 	if q := gOf[s].Creds().QuotaProject(); q != tasksProject {
 		t.Fatalf("her quota project %q, want %q", q, tasksProject)
 	}
+	if pr := gOf[s].Creds().Token().Projects; pr["tasks"] != tasksProject || pr["voice"] == "" || c.projects[pr["voice"]] != "voice" {
+		t.Fatalf("her projects not remembered: %v", pr)
+	}
 	gc := google.FromSource(gOf[s].Creds())
 	gc.CalendarURL = srv.URL + "/calendar"
 	c.mu.Unlock()
@@ -265,5 +277,21 @@ func TestCloudTermsFirst(t *testing.T) {
 	do(t, s, "setup_check", "")
 	if r := waitResult(t, s); r["ok"] != true || gOf[s].on(s).cloudFailed() != "" {
 		t.Fatalf("accepted, again: %v", r)
+	}
+}
+
+// Live (2026-12-05): Gemini answered 503 "high demand" on a good key: her keys are good, Google is busy; nothing is
+// made again for it.
+func TestABusyGeminiIsAGoodKey(t *testing.T) {
+	s, _, _, _, _ := phone(t, "")
+	os.WriteFile(s.P.Gemini, []byte(busyKey+"\n"), 0o600)
+	os.WriteFile(s.P.GeminiTasks, []byte(busyKey+"\n"), 0o600)
+	gOf[s].Choose([]string{"calendar", "gemini"}) // her keys checked (she has some: Gemini chosen)
+	if r := gOf[s].on(s).keysWork(context.Background()); !r.OK || !strings.Contains(r.Detail, "tasks' Gemini key works") {
+		t.Fatalf("busy: %v", r)
+	}
+	os.WriteFile(s.P.GeminiTasks, []byte("AIza-bad\n"), 0o600)
+	if r := gOf[s].on(s).keysWork(context.Background()); r.OK {
+		t.Fatalf("CONTROL: a bad key: %v", r)
 	}
 }

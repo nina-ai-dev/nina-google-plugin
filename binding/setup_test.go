@@ -25,6 +25,7 @@ const (
 	goodKey = "AIza-good-key-0123456789"
 	newKey  = "AIza-new-key-9876543210"
 	ytOnly  = "AIza-youtube-only-0000000" // a personal project's key: YouTube enabled, Generative Language not
+	busyKey = "AIza-good-but-busy-000000" // a good key while Gemini is in high demand (503)
 	orKey   = "sk-or-v1-good"
 	haTok   = "ha-good-token"
 )
@@ -36,6 +37,10 @@ func far(t *testing.T, scope string) *httptest.Server {
 		key := r.Header.Get("x-goog-api-key")
 		bearer := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 		switch p := r.URL.Path; {
+		case p == "/gemini/v1beta/models" && key == busyKey:
+			w.WriteHeader(503)
+			fmt.Fprint(w, `{"error":{"code":503,"status":"UNAVAILABLE","message":"The model is overloaded due to high demand. Please try again later."}}`)
+			return
 		case p == "/gemini/v1beta/models" && key == ytOnly:
 			w.WriteHeader(403)
 			fmt.Fprint(w, `{"error":{"status":"PERMISSION_DENIED","message":"Permission denied on the service."}}`)

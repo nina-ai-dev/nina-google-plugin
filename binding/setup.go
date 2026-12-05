@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -18,8 +19,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nina-ai-dev/nina-google-plugin/google"
 	"github.com/nina-ai-dev/nina-google-plugin/creds"
+	"github.com/nina-ai-dev/nina-google-plugin/google"
 	"github.com/nina-ai-dev/nina-live/setup"
 )
 
@@ -481,7 +482,7 @@ func (s *gs) exchange(c client, si *signin, q url.Values) setup.Result {
 		nt.Account = old.Account
 	}
 	if old != nil && nt.Account == old.Account { // the person's project her calls count on: theirs still (the same account)
-		nt.QuotaProject = old.QuotaProject
+		nt.QuotaProject, nt.Projects = old.QuotaProject, old.Projects
 	}
 	if err := s.store().Save(nt); err != nil {
 		return setup.Result{Detail: "signed in, but the token could not be kept: " + err.Error()}
@@ -520,6 +521,12 @@ func checkGoogle(ctx context.Context, s *gs, _ string) setup.Result {
 func (s *gs) googleAPIs(ctx context.Context) setup.Result {
 	g := google.FromSource(s.store())
 	g.HTTP = s.HTTP
+	// her tasks project just made: its owner's permission to carry the calls' quota propagates for minutes (live,
+	// 2026-12-05): a refused call waits a little, then goes on the sign-in client's quota, rather than failing her check
+	g.QuotaWaits, g.Logf = s.g.QuotaWaits, log.Printf
+	if g.QuotaWaits == nil {
+		g.QuotaWaits = []time.Duration{time.Second, 2 * time.Second}
+	}
 	if e := strings.TrimRight(s.E.Google, "/"); e != "" {
 		g.CalendarURL, g.TasksURL, g.PhotosURL, g.PickerURL = e+"/calendar", e+"/tasks", e+"/photos", e+"/picker"
 	}

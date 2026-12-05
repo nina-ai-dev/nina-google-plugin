@@ -35,6 +35,9 @@ type Token struct {
 	// QuotaProject: the person's own project her Google calls count on (x-goog-user-project): her tasks project, made
 	// by her setup (PROTOTYPE s-5621d2ba); "": the OAuth client's project (the person's own client's: as before)
 	QuotaProject string `json:"quota_project,omitempty"`
+	// Projects: the person's projects her setup made or found (role → id: voice, tasks), asked for by id first on a
+	// later run (Resource Manager's search is eventually consistent: a project made seconds ago is not in it yet)
+	Projects map[string]string `json:"projects,omitempty"`
 }
 
 // Health is what the setup shows of the credential (nothing secret).
@@ -307,6 +310,26 @@ func (s *Store) SetQuotaProject(project string) error {
 	}
 	n := *t
 	n.QuotaProject = project
+	return s.writeLocked(n, false)
+}
+
+// RememberProject keeps a project of hers (role → id) in her credential's file.
+func (s *Store) RememberProject(role, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, err := s.load()
+	if err != nil {
+		return err
+	}
+	if t.Projects[role] == id {
+		return nil
+	}
+	n := *t
+	n.Projects = map[string]string{}
+	for k, v := range t.Projects {
+		n.Projects[k] = v
+	}
+	n.Projects[role] = id
 	return s.writeLocked(n, false)
 }
 

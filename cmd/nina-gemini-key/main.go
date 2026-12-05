@@ -164,7 +164,17 @@ func signIn(id, secret string, port int) string {
 	return t.Access
 }
 
+// tryTask: a 503 (Gemini in high demand: live, 2026-12-05, the first try) is tried again after 2 s, 4 s: the key is good
 func tryTask(key, model string) {
+	for i, wait := range []time.Duration{2 * time.Second, 4 * time.Second, 0} {
+		if tryTask1(key, model, i) != 503 || wait == 0 {
+			return
+		}
+		time.Sleep(wait)
+	}
+}
+
+func tryTask1(key, model string, try int) int {
 	body := `{"contents":[{"parts":[{"text":"Say OK."}]}]}`
 	req, _ := http.NewRequest("POST", "https://generativelanguage.googleapis.com/v1beta/models/"+model+":generateContent", strings.NewReader(body))
 	req.Header.Set("x-goog-api-key", key)
@@ -172,7 +182,7 @@ func tryTask(key, model string) {
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		log.Printf("TASK %s: %v", model, err)
-		return
+		return 0
 	}
 	defer resp.Body.Close()
 	var r struct {
@@ -189,15 +199,20 @@ func tryTask(key, model string) {
 		} `json:"error"`
 	}
 	json.NewDecoder(resp.Body).Decode(&r)
+	if resp.StatusCode == 503 {
+		log.Printf("TASK %s: BUSY (503, try %d: the key is good, Google is busy): %s", model, try+1, r.Error.Message)
+		return 503
+	}
 	if resp.StatusCode != 200 {
 		log.Printf("TASK %s: FAIL %d %s: %s", model, resp.StatusCode, r.Error.Status, r.Error.Message)
-		return
+		return resp.StatusCode
 	}
 	text := ""
 	if len(r.Candidates) > 0 && len(r.Candidates[0].Content.Parts) > 0 {
 		text = r.Candidates[0].Content.Parts[0].Text
 	}
 	log.Printf("TASK %s: OK (%q)", model, strings.TrimSpace(text))
+	return 200
 }
 
 func tryLive(key, model string) {

@@ -38,6 +38,11 @@ type Client struct {
 	Calendars map[string]string
 	Now       func() time.Time
 
+	// QuotaWaits: a call refused for its quota project waits each of these before it is sent again, then goes without
+	// it (nil: 2, 4, 8 s); Logf: that said (nil: not)
+	QuotaWaits []time.Duration
+	Logf       func(format string, args ...any)
+
 	// Src gives the access tokens (creds.Store: the one holder of her credential); nil: the client
 	// refreshes its own token (tests, and a Token given to New)
 	Src TokenSource
@@ -121,37 +126,93 @@ func (c *Client) token(ctx context.Context) (string, error) {
 
 // call is one API request; out (if not nil) is the JSON answer.
 func (c *Client) call(ctx context.Context, method, u string, body, out any) error {
-	tok, err := c.token(ctx)
+	var b []byte
+	h := map[string]string{}
+	if body != nil {
+		b, _ = json.Marshal(body)
+		h["Content-Type"] = "application/json"
+	}
+	code, status, rb, err := c.send(ctx, method, u, b, h, 0)
 	if err != nil {
 		return err
 	}
-	var rd io.Reader
-	if body != nil {
-		b, _ := json.Marshal(body)
-		rd = bytes.NewReader(b)
-	}
-	req, _ := http.NewRequestWithContext(ctx, method, u, rd)
-	c.authorize(req, tok)
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	resp, err := c.HTTP.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	b, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode >= 300 {
+	if code >= 300 {
 		var e struct {
 			Error struct{ Message string } `json:"error"`
 		}
-		json.Unmarshal(b, &e)
-		return fmt.Errorf("google: %s %s: %s %s", method, strings.SplitN(u, "?", 2)[0], resp.Status, e.Error.Message)
+		json.Unmarshal(rb, &e)
+		return fmt.Errorf("google: %s %s: %s %s", method, strings.SplitN(u, "?", 2)[0], status, e.Error.Message)
 	}
-	if out != nil && len(b) > 0 {
-		return json.Unmarshal(b, out)
+	if out != nil && len(rb) > 0 {
+		return json.Unmarshal(rb, out)
 	}
 	return nil
+}
+
+// quotaWaits: the waits before a call refused for its quota project is sent again (QuotaWaits, else 2, 4, 8 s)
+func (c *Client) quotaWaits() []time.Duration {
+	if c.QuotaWaits != nil {
+		return c.QuotaWaits
+	}
+	return []time.Duration{2 * time.Second, 4 * time.Second, 8 * time.Second}
+}
+
+// userProjectRefused: Google refused the call's x-goog-user-project (the person's project just made: its owner's
+// serviceusage.services.use still propagating, for minutes; live, 2026-12-05)
+func userProjectRefused(code int, b []byte) bool {
+	return code == 403 && (bytes.Contains(b, []byte("serviceusage.services.use")) || bytes.Contains(b, []byte("USER_PROJECT_DENIED")))
+}
+
+// send is one request with her token and quota project (max: the answer's bytes read, 0: 8 MiB). Refused for its quota
+// project, it is sent again after each of the waits, then without x-goog-user-project (the sign-in client's quota
+// then), rather than failing.
+func (c *Client) send(ctx context.Context, method, u string, body []byte, h map[string]string, max int64) (int, string, []byte, error) {
+	if max == 0 {
+		max = 8 << 20
+	}
+	one := func(userProject bool) (int, string, []byte, error) {
+		tok, err := c.token(ctx)
+		if err != nil {
+			return 0, "", nil, err
+		}
+		var rd io.Reader
+		if body != nil {
+			rd = bytes.NewReader(body)
+		}
+		req, _ := http.NewRequestWithContext(ctx, method, u, rd)
+		c.authorize(req, tok)
+		if !userProject {
+			req.Header.Del("x-goog-user-project")
+		}
+		for k, v := range h {
+			req.Header.Set(k, v)
+		}
+		resp, err := c.HTTP.Do(req)
+		if err != nil {
+			return 0, "", nil, err
+		}
+		defer resp.Body.Close()
+		b, err := io.ReadAll(io.LimitReader(resp.Body, max))
+		return resp.StatusCode, resp.Status, b, err
+	}
+	code, status, b, err := one(true)
+	if err != nil || !userProjectRefused(code, b) {
+		return code, status, b, err
+	}
+	for _, w := range c.quotaWaits() {
+		select {
+		case <-ctx.Done():
+			return code, status, b, ctx.Err()
+		case <-time.After(w):
+		}
+		if code, status, b, err = one(true); err != nil || !userProjectRefused(code, b) {
+			return code, status, b, err
+		}
+	}
+	if c.Logf != nil {
+		c.Logf("google: %s %s: her quota project is not usable yet: sent without x-goog-user-project", method, strings.SplitN(u, "?", 2)[0])
+	}
+	return one(false)
 }
 
 // ---- agenda.Backend

@@ -18,6 +18,7 @@ package binding
 import (
 	"context"
 	"errors"
+	"log"
 	"os"
 	"strings"
 	"sync"
@@ -124,7 +125,7 @@ func (s *gs) cloudFailed() string {
 func (s *gs) keysWork(ctx context.Context) setup.Result {
 	var ok, bad []string
 	if s.wantGemini() {
-		if r := setup.CheckGemini(ctx, s.Setup, ""); r.OK {
+		if r := setup.CheckGemini(ctx, s.Setup, ""); r.OK || busy(r) {
 			ok = append(ok, "the voice's Gemini key works")
 		} else {
 			bad = append(bad, "the voice's Gemini key: "+r.Detail)
@@ -132,7 +133,7 @@ func (s *gs) keysWork(ctx context.Context) setup.Result {
 		if s.P.GeminiTasks != "" {
 			if k := setup.ReadKey(s.P.GeminiTasks); k == "" {
 				bad = append(bad, "her tasks' Gemini key: not set")
-			} else if r := setup.CheckGemini(ctx, s.Setup, k); r.OK {
+			} else if r := setup.CheckGemini(ctx, s.Setup, k); r.OK || busy(r) {
 				ok = append(ok, "her tasks' Gemini key works")
 			} else {
 				bad = append(bad, "her tasks' Gemini key: "+r.Detail)
@@ -221,8 +222,18 @@ func (s *gs) provision(ctx context.Context, progress func(string)) setup.Result 
 			apis = append(apis, sv.APIs...)
 		}
 	}
+	var known map[string]string
+	if t := s.store().Token(); t != nil {
+		known = t.Projects
+	}
 	p := &google.Provision{Token: tok, HTTP: s.HTTP, Base: s.g.CloudBase, Poll: s.g.CloudPoll, RetryFor: s.g.CloudRetry,
-		TasksAPIs: apis, YouTube: s.chose("youtube") && setup.ReadKey(s.P.YouTube) == "", Progress: progress}
+		TasksAPIs: apis, YouTube: s.chose("youtube") && setup.ReadKey(s.P.YouTube) == "", Progress: progress,
+		Known: known, Logf: log.Printf,
+		Remember: func(role, id string) { // kept at once: a later run (or this one failing further on) asks for it by id
+			if err := s.store().RememberProject(role, id); err != nil {
+				log.Printf("google: the %s project %s not remembered: %v", role, id, err)
+			}
+		}}
 	out, err := p.Run(ctx)
 	if err != nil {
 		if google.TermsNotAccepted(err) {
@@ -273,6 +284,9 @@ func (s *gs) provision(ctx context.Context, progress func(string)) setup.Result 
 	}
 	return setup.Result{OK: true, Detail: d}
 }
+
+// busy: Gemini answered 503 (its models in high demand: live, 2026-12-05): the key is good, Google is busy
+func busy(r setup.Result) bool { return strings.Contains(r.Detail, "refused the key: 503 ") }
 
 // googleRefusal: why Google refused a sign-in, said plainly (the redirect's error)
 func googleRefusal(e string) string {

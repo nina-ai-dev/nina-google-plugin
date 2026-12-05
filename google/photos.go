@@ -8,11 +8,8 @@ package google
 // person took elsewhere reach her through an upload (hers, or the Picker), not by reading the whole library.
 
 import (
-	"bytes"
 	"context"
 	"fmt"
-	"io"
-	"net/http"
 	"net/url"
 	"strings"
 )
@@ -128,23 +125,13 @@ func (c *Client) Upload(ctx context.Context, album, name string, data []byte) er
 		}
 		id = r.ID
 	}
-	tok, err := c.token(ctx)
+	code, status, b, err := c.send(ctx, "POST", c.photosURL()+"/uploads", data,
+		map[string]string{"Content-Type": "application/octet-stream", "X-Goog-Upload-Protocol": "raw", "X-Goog-Upload-File-Name": name}, 0)
 	if err != nil {
 		return err
 	}
-	req, _ := http.NewRequestWithContext(ctx, "POST", c.photosURL()+"/uploads", bytes.NewReader(data))
-	c.authorize(req, tok)
-	req.Header.Set("Content-Type", "application/octet-stream")
-	req.Header.Set("X-Goog-Upload-Protocol", "raw")
-	req.Header.Set("X-Goog-Upload-File-Name", name)
-	resp, err := c.HTTP.Do(req)
-	if err != nil {
-		return err
-	}
-	b, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
-	if resp.StatusCode >= 300 {
-		return fmt.Errorf("google: the photo's upload: %s", resp.Status)
+	if code >= 300 {
+		return fmt.Errorf("google: the photo's upload: %s", status)
 	}
 	body := map[string]any{"albumId": id, "newMediaItems": []any{map[string]any{"simpleMediaItem": map[string]any{"uploadToken": string(b), "fileName": name}}}}
 	return c.call(ctx, "POST", c.photosURL()+"/mediaItems:batchCreate", body, nil)

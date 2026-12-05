@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"time"
 )
@@ -83,6 +84,29 @@ func TermsNotAccepted(err error) bool {
 	return strings.Contains(m, "terms of service") || strings.Contains(m, "terms of use")
 }
 
+// UserProjectRefused: Google refused x-goog-user-project's project as the call's quota project: a project just made,
+// whose owner's serviceusage.services.use has not propagated yet ("Caller does not have required permission to use
+// project X … Propagation of the new permission may take a few minutes"), or whose Service Usage API is not on.
+func UserProjectRefused(err error) bool {
+	var e *APIError
+	if !errors.As(err, &e) || e.Code != 403 {
+		return false
+	}
+	return strings.Contains(e.Message, "serviceusage.services.use") || e.Reason == "USER_PROJECT_DENIED" ||
+		(e.Reason == "SERVICE_DISABLED" && strings.Contains(e.Message, "serviceusage"))
+}
+
+func reasonOf(err error) string {
+	var e *APIError
+	if errors.As(err, &e) {
+		if e.Reason != "" {
+			return e.Reason
+		}
+		return e.Status
+	}
+	return err.Error()
+}
+
 // transient: a refusal worth another try a little later (a project or an API just made is not everywhere yet)
 func transient(err error) bool {
 	var e *APIError
@@ -126,13 +150,16 @@ type Project struct {
 	DisplayName string            `json:"displayName"`
 	State       string            `json:"state"`
 	Labels      map[string]string `json:"labels"`
+	CreateTime  string            `json:"createTime"` // RFC 3339: the oldest of several is hers
 }
 
 // Label is the label her projects carry (nina: voice, nina: tasks).
 const Label = "nina"
 
-// FindProject is the person's active project labelled nina=role (nil: none).
-func (k *KeyMaker) FindProject(ctx context.Context, role string) (*Project, error) {
+// FindProjects are the person's active projects labelled nina=role. Resource Manager's search is eventually
+// consistent: a project made seconds ago may not be in it yet (live, 2026-12-05: a duplicate made): the one made is
+// remembered by her setup and asked for by id first (EnsureProject).
+func (k *KeyMaker) FindProjects(ctx context.Context, role string) ([]Project, error) {
 	var r struct {
 		Projects []Project `json:"projects"`
 	}
@@ -140,16 +167,54 @@ func (k *KeyMaker) FindProject(ctx context.Context, role string) (*Project, erro
 	if err := k.do(ctx, "GET", u, nil, &r); err != nil {
 		return nil, err
 	}
+	var out []Project
 	for _, p := range r.Projects {
 		if (p.State == "" || p.State == "ACTIVE") && p.Labels[Label] == role {
-			return &p, nil
+			out = append(out, p)
 		}
 	}
-	return nil, nil
+	return out, nil
+}
+
+// GetProject is a project by its id (nil: not there, not hers, or being deleted).
+func (k *KeyMaker) GetProject(ctx context.Context, id string) (*Project, error) {
+	var p Project
+	err := k.do(ctx, "GET", k.base("cloudresourcemanager")+"/v3/projects/"+url.PathEscape(id), nil, &p)
+	var e *APIError
+	if errors.As(err, &e) && (e.Code == 403 || e.Code == 404) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if p.State != "" && p.State != "ACTIVE" {
+		return nil, nil
+	}
+	if p.ProjectID == "" {
+		p.ProjectID = id
+	}
+	return &p, nil
+}
+
+// ValidDisplayName: Google takes a project's display name of letters, digits, spaces and hyphens here (live: "Nina
+// (voice)" refused, "display name contains invalid characters"), 4 to 30 of them.
+func ValidDisplayName(name string) bool {
+	if len(name) < 4 || len(name) > 30 {
+		return false
+	}
+	for _, c := range name {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == ' ' || c == '-') {
+			return false
+		}
+	}
+	return true
 }
 
 // CreateProject makes a project nina-ROLE-XXXXXX labelled nina=role (an id taken: another), its operation polled.
 func (k *KeyMaker) CreateProject(ctx context.Context, role, display string) (Project, error) {
+	if !ValidDisplayName(display) {
+		return Project{}, fmt.Errorf("the display name %q: only letters, digits, spaces and hyphens (4 to 30)", display)
+	}
 	var err error
 	for try := 0; try < 3; try++ {
 		b := make([]byte, 3)
@@ -178,17 +243,58 @@ func (k *KeyMaker) CreateProject(ctx context.Context, role, display string) (Pro
 	return Project{}, err
 }
 
-// EnsureProject is the person's project for role: the one found by its label, else a new one.
-func (k *KeyMaker) EnsureProject(ctx context.Context, role, display string) (Project, bool, error) {
-	p, err := k.FindProject(ctx, role)
+// EnsureProject is the person's project for role: the one remembered (known: its id, kept by her setup) if it is
+// still there; else the one found by its label (several: the one that has her key keyName already, else the oldest);
+// else a new one. made: it was made now.
+func (k *KeyMaker) EnsureProject(ctx context.Context, role, display, known, keyName string) (p Project, made bool, err error) {
+	if known != "" {
+		got, err := k.GetProject(ctx, known)
+		if err != nil {
+			return Project{}, false, err
+		}
+		if got != nil {
+			return *got, false, nil
+		}
+		if k.Logf != nil {
+			k.Logf("google: the %s project remembered (%s) is gone: looked for by its label", role, known)
+		}
+	}
+	found, err := k.FindProjects(ctx, role)
 	if err != nil {
 		return Project{}, false, err
 	}
-	if p != nil {
-		return *p, false, nil
+	switch len(found) {
+	case 0:
+		n, err := k.CreateProject(ctx, role, display)
+		return n, err == nil, err
+	case 1:
+		return found[0], false, nil
 	}
-	n, err := k.CreateProject(ctx, role, display)
-	return n, true, err
+	sort.SliceStable(found, func(i, j int) bool { return found[i].CreateTime < found[j].CreateTime })
+	for _, c := range found {
+		if (&KeyMaker{HTTP: k.HTTP, Token: k.Token, Project: c.ProjectID, Poll: k.Poll, Base: k.Base, Logf: k.Logf}).hasKey(ctx, keyName) {
+			return c, false, nil
+		}
+	}
+	return found[0], false, nil
+}
+
+// hasKey: the project has a key named name (any refusal: no)
+func (k *KeyMaker) hasKey(ctx context.Context, name string) bool {
+	var list struct {
+		Keys []struct {
+			DisplayName string `json:"displayName"`
+		} `json:"keys"`
+	}
+	if k.do(ctx, "GET", k.base("apikeys")+"/v2/projects/"+k.Project+"/locations/global/keys", nil, &list) != nil {
+		return false
+	}
+	for _, x := range list.Keys {
+		if x.DisplayName == name {
+			return true
+		}
+	}
+	return false
 }
 
 // Gemini is the Gemini API's service.
@@ -208,6 +314,12 @@ type Provision struct {
 	YouTube bool
 	// Progress: each step as it begins (her screens, her narration)
 	Progress func(step string)
+	// Known: the projects her setup made or found before (role → id): asked for first. Remember: each one as soon as
+	// it is made or found (kept by her setup: a later run, or this one failing further on, finds it again)
+	Known    map[string]string
+	Remember func(role, id string)
+	// Logf: what was done differently (a call without x-goog-user-project, a remembered project gone)
+	Logf func(format string, args ...any)
 }
 
 // Provisioned is what Provision made or found (the keys: secrets, never logged).
@@ -233,22 +345,28 @@ func (p *Provision) Run(ctx context.Context) (Provisioned, error) {
 		}
 	}
 	km := func(project string) *KeyMaker {
-		return &KeyMaker{HTTP: p.HTTP, Token: p.Token, Project: project, Poll: p.Poll, Base: p.Base, RetryFor: p.RetryFor}
+		return &KeyMaker{HTTP: p.HTTP, Token: p.Token, Project: project, Poll: p.Poll, Base: p.Base, RetryFor: p.RetryFor, Logf: p.Logf}
 	}
 	none := km("")
 	say("finding or making the voice project")
-	voice, made, err := none.EnsureProject(ctx, "voice", "Nina voice")
+	voice, made, err := none.EnsureProject(ctx, "voice", "Nina voice", p.Known["voice"], VoiceKeyName)
 	if err != nil {
 		return out, fmt.Errorf("the voice project: %w", err)
+	}
+	if p.Remember != nil {
+		p.Remember("voice", voice.ProjectID)
 	}
 	if made {
 		out.Made = append(out.Made, voice.ProjectID)
 	}
 	out.VoiceProject = voice.ProjectID
 	say("finding or making the tasks project")
-	tasks, made, err := none.EnsureProject(ctx, "tasks", "Nina tasks")
+	tasks, made, err := none.EnsureProject(ctx, "tasks", "Nina tasks", p.Known["tasks"], TasksKeyName)
 	if err != nil {
 		return out, fmt.Errorf("the tasks project: %w", err)
+	}
+	if p.Remember != nil {
+		p.Remember("tasks", tasks.ProjectID)
 	}
 	if made {
 		out.Made = append(out.Made, tasks.ProjectID)

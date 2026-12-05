@@ -79,25 +79,43 @@ func (c *Client) rpcH(ctx context.Context, server, method string, params, out an
 	sid := c.sessions[server]
 	c.mu.Unlock()
 	b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params})
-	req, _ := http.NewRequestWithContext(ctx, "POST", server, bytes.NewReader(b))
-	req.Header.Set("Authorization", "Bearer "+tok)
-	if q, ok := c.Src.(interface{ QuotaProject() string }); ok && q.QuotaProject() != "" { // the person's project's quota (s-5621d2ba)
-		req.Header.Set("x-goog-user-project", q.QuotaProject())
+	qp := ""
+	if q, ok := c.Src.(interface{ QuotaProject() string }); ok { // the person's project's quota (s-5621d2ba)
+		qp = q.QuotaProject()
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json, text/event-stream")
-	if sid != "" {
-		req.Header.Set("Mcp-Session-Id", sid)
+	send := func(qp string) (*http.Response, []byte, error) {
+		req, _ := http.NewRequestWithContext(ctx, "POST", server, bytes.NewReader(b))
+		req.Header.Set("Authorization", "Bearer "+tok)
+		if qp != "" {
+			req.Header.Set("x-goog-user-project", qp)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		if sid != "" {
+			req.Header.Set("Mcp-Session-Id", sid)
+		}
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		resp, err := c.HTTP.Do(req)
+		if err != nil {
+			return nil, nil, err
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+		return resp, body, nil
 	}
-	for k, v := range headers {
-		req.Header.Set(k, v)
-	}
-	resp, err := c.HTTP.Do(req)
+	resp, body, err := send(qp)
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if qp != "" && resp.StatusCode == 403 && bytes.Contains(body, []byte("serviceusage.services.use")) {
+		// her project just made: its owner's permission to carry the quota still propagating (live, 2026-12-05):
+		// the call on the sign-in client's quota meanwhile
+		if resp, body, err = send(""); err != nil {
+			return err
+		}
+	}
 	if resp.StatusCode >= 300 {
 		return fmt.Errorf("google %s: %s %s", host(server), resp.Status, strings.TrimSpace(string(body[:min(len(body), 300)])))
 	}
