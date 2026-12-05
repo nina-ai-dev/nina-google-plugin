@@ -406,7 +406,11 @@ func (s *gs) signedInWith(r setup.Result) string {
 	s.Record("setup", map[string]any{"verb": "signed_in", "ok": r.OK, "detail": r.Detail})
 	s.Notify()
 	if r.OK {
-		s.Narrate("You are signed in, and your calendar, tasks and photos answer me. Come back to my settings and press Next.")
+		if r.Say != "" {
+			s.Narrate(r.Say)
+		} else {
+			s.Narrate("You are signed in, and your calendar, tasks and photos answer me. Come back to my settings and press Next.")
+		}
 		return "Signed in: " + r.Detail + "."
 	}
 	if r.Hint != "" {
@@ -481,6 +485,16 @@ func (s *gs) exchange(c client, si *signin, q url.Values) setup.Result {
 	}
 	if err := s.store().Save(nt); err != nil {
 		return setup.Result{Detail: "signed in, but the token could not be kept: " + err.Error()}
+	}
+	if si.nina && nt.QuotaProject == "" && s.needsCloud() {
+		// Nina's own client, no project of the person's yet: her Calendar, Tasks and Photos are tried once the cloud
+		// step has made the person's tasks project (their quota there, not on Nina's sign-in project's)
+		d := "signed in"
+		if nt.Account != "" {
+			d += " as " + nt.Account
+		}
+		return setup.Result{OK: true, Detail: d + "; your services are checked once my projects are made",
+			Say: "You are signed in. Come back to my settings and press Next: I make my projects and keys."}
 	}
 	return s.googleAPIs(ctx)
 }

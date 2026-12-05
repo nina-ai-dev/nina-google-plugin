@@ -144,8 +144,8 @@ func TestNothingToCopy(t *testing.T) {
 		!strings.Contains(u.Query().Get("scope"), "calendar.events") || u.Query().Get("code_challenge_method") != "S256" {
 		t.Fatalf("the sign-in's page: %v", u.Query())
 	}
-	if r := active(s)["result"].(map[string]any); r["ok"] != true {
-		t.Fatalf("signed in: %v", r)
+	if r := active(s)["result"].(map[string]any); r["ok"] != true || !strings.Contains(fmt.Sprint(r["detail"]), "checked once my projects are made") {
+		t.Fatalf("signed in (her services not called on Nina's sign-in project's quota): %v", r)
 	}
 	do(t, s, "setup_next", "")
 	if id := active(s)["current"].(map[string]any)["id"]; id != "cloud" {
