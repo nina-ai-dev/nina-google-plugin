@@ -57,6 +57,23 @@ type TokenSource interface {
 	AccessToken(ctx context.Context) (string, error)
 }
 
+// QuotaSource is a token source that names the project whose quota her calls use (creds.Store: the person's tasks
+// project her setup made, PROTOTYPE s-5621d2ba): sent as x-goog-user-project, so the calls of a sign-in made with
+// Nina's own client count on the person's project, not on Nina's sign-in project.
+type QuotaSource interface {
+	QuotaProject() string
+}
+
+// authorize puts the token on a request, and the quota project where her credential names one.
+func (c *Client) authorize(req *http.Request, tok string) {
+	req.Header.Set("Authorization", "Bearer "+tok)
+	if q, ok := c.Src.(QuotaSource); ok {
+		if p := q.QuotaProject(); p != "" {
+			req.Header.Set("x-goog-user-project", p)
+		}
+	}
+}
+
 // FromSource is a client whose access tokens come from src (creds.Store).
 func FromSource(src TokenSource) *Client {
 	c := New(Token{})
@@ -114,7 +131,7 @@ func (c *Client) call(ctx context.Context, method, u string, body, out any) erro
 		rd = bytes.NewReader(b)
 	}
 	req, _ := http.NewRequestWithContext(ctx, method, u, rd)
-	req.Header.Set("Authorization", "Bearer "+tok)
+	c.authorize(req, tok)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

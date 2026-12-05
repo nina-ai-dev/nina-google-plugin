@@ -1,0 +1,269 @@
+package binding
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/nina-ai-dev/nina-google-plugin/google"
+	"github.com/nina-ai-dev/nina-live/setup"
+)
+
+// cloud is Google Cloud for her cloud step (Resource Manager, Service Usage, API Keys), and a Calendar that records
+// the quota project her calls name. Its keys: goodKey in the voice project, newKey in the tasks one (far's Gemini
+// accepts both).
+type cloud struct {
+	mu       sync.Mutex
+	tos      bool
+	projects map[string]string // id → role
+	creates  int
+	enabled  map[string][]string
+	keys     map[string]string // project/name → key
+	quota    []string          // x-goog-user-project of her Calendar calls
+}
+
+func newCloud(t *testing.T) (*cloud, *httptest.Server) {
+	c := &cloud{projects: map[string]string{}, enabled: map[string][]string{}, keys: map[string]string{}}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		p := r.URL.Path
+		switch {
+		case strings.HasPrefix(p, "/calendar/"):
+			c.quota = append(c.quota, r.Header.Get("x-goog-user-project"))
+			fmt.Fprint(w, `{"items":[]}`)
+		case p == "/v3/projects:search":
+			role := strings.TrimPrefix(r.URL.Query().Get("query"), "labels.nina:")
+			var out []map[string]any
+			for id, ro := range c.projects {
+				if ro == role {
+					out = append(out, map[string]any{"name": "projects/1", "projectId": id, "state": "ACTIVE", "labels": map[string]string{"nina": ro}})
+				}
+			}
+			json.NewEncoder(w).Encode(map[string]any{"projects": out})
+		case r.Method == "POST" && p == "/v3/projects":
+			if c.tos {
+				w.WriteHeader(400)
+				fmt.Fprint(w, `{"error":{"code":400,"status":"FAILED_PRECONDITION","message":"Callers must accept Terms of Service","details":[{"violations":[{"type":"TOS"}]}]}}`)
+				return
+			}
+			var b struct {
+				ProjectID string
+				Labels    map[string]string
+			}
+			json.NewDecoder(r.Body).Decode(&b)
+			c.creates++
+			c.projects[b.ProjectID] = b.Labels["nina"]
+			fmt.Fprintf(w, `{"name":"operations/cp.1","done":true,"response":{"projectId":%q}}`, b.ProjectID)
+		case strings.HasSuffix(p, "/services:batchEnable"):
+			id := strings.Split(p, "/")[3]
+			var b struct{ ServiceIds []string }
+			json.NewDecoder(r.Body).Decode(&b)
+			c.enabled[id] = append(c.enabled[id], b.ServiceIds...)
+			fmt.Fprint(w, `{"name":"operations/x.DONE_OPERATION"}`)
+		case strings.HasSuffix(p, "/locations/global/keys") && r.Method == "GET":
+			fmt.Fprint(w, `{"keys":[]}`)
+		case strings.HasSuffix(p, "/locations/global/keys"):
+			id := strings.Split(p, "/")[3]
+			var b struct{ DisplayName string }
+			json.NewDecoder(r.Body).Decode(&b)
+			k := newKey
+			if c.projects[id] == "voice" {
+				k = goodKey
+			}
+			if b.DisplayName == google.YouTubeKeyName {
+				k = ytOnly
+			}
+			c.keys[id+"/"+b.DisplayName] = k
+			fmt.Fprintf(w, `{"name":"operations/k","done":true,"response":{"keyString":%q}}`, k)
+		default:
+			t.Errorf("cloud: unexpected %s %s", r.Method, p)
+			w.WriteHeader(404)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return c, srv
+}
+
+// phone: a first start with no Gemini key at all (her setup mode), Nina's own sign-in client here, two key files.
+func phone(t *testing.T, scope string) (*setup.Setup, *cloud, *httptest.Server, string, func() string) {
+	s, dir, _ := machine(t, scope)
+	var smu sync.Mutex // her narration comes from the cloud step's goroutine too
+	var lines []string
+	s.Say = func(x string) { smu.Lock(); lines = append(lines, x); smu.Unlock() }
+	said := func() string { smu.Lock(); defer smu.Unlock(); return strings.Join(lines, " | ") }
+	os.Remove(s.P.Gemini)
+	s.P.GeminiTasks = filepath.Join(dir, "gemini-tasks.key")
+	nc := filepath.Join(dir, "nina-signin-desktop.json")
+	os.WriteFile(nc, []byte(`{"installed":{"client_id":"nina-id.apps.googleusercontent.com","client_secret":"nina-sec","redirect_uris":["http://localhost"]}}`), 0o600)
+	g := gOf[s]
+	g.ClientID, g.ClientFiles = "nina-id.apps.googleusercontent.com", []string{nc}
+	c, srv := newCloud(t)
+	g.CloudBase = map[string]string{"cloudresourcemanager": srv.URL, "serviceusage": srv.URL, "apikeys": srv.URL}
+	g.CloudPoll, g.CloudRetry = time.Millisecond, time.Second
+	return s, c, srv, dir, said
+}
+
+func waitResult(t *testing.T, s *setup.Setup) map[string]any {
+	t.Helper()
+	for i := 0; i < 300; i++ {
+		if r, _ := active(s)["result"].(map[string]any); r != nil && !strings.HasPrefix(fmt.Sprint(r["detail"]), "working") &&
+			!strings.HasPrefix(fmt.Sprint(r["detail"]), "making") {
+			return r
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("the cloud step never ended: %v", active(s))
+	return nil
+}
+
+// PROTOTYPE (s-5621d2ba). Nothing copied: her setup mode opens Google's guide; the sign-in is Nina's own client's (no
+// client step), asking for the chosen services and Google Cloud; the cloud step makes two projects of the person's own
+// (voice, tasks: the chosen Workspace APIs in the tasks one), a key in each, written to her two key files (0600), and
+// keeps the tasks project as her calls' quota project (her Calendar calls then name it). Restart is offered. A second
+// run makes nothing: the keys she has work.
+func TestNothingToCopy(t *testing.T) {
+	scope := strings.Join(append(Scopes, cloudPlatform), " ")
+	s, c, srv, dir, said := phone(t, scope)
+	do(t, s, "setup_add", s.KeysGuide())
+	do(t, s, "setup_next", "") // the services
+	if id := active(s)["current"].(map[string]any)["id"]; id != "signin" {
+		t.Fatalf("after the services: %v (no client to copy: Nina's own sign-in)", id)
+	}
+	u := signIn(t, s)
+	if u.Query().Get("client_id") != "nina-id.apps.googleusercontent.com" || !strings.Contains(u.Query().Get("scope"), cloudPlatform) ||
+		!strings.Contains(u.Query().Get("scope"), "calendar.events") || u.Query().Get("code_challenge_method") != "S256" {
+		t.Fatalf("the sign-in's page: %v", u.Query())
+	}
+	if r := active(s)["result"].(map[string]any); r["ok"] != true {
+		t.Fatalf("signed in: %v", r)
+	}
+	do(t, s, "setup_next", "")
+	if id := active(s)["current"].(map[string]any)["id"]; id != "cloud" {
+		t.Fatalf("after the sign-in: %v", id)
+	}
+	r := waitResult(t, s)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if r["ok"] != true || c.creates != 2 {
+		t.Fatalf("the cloud step: %v (creates %d)", r, c.creates)
+	}
+	for p, want := range map[string]string{s.P.Gemini: goodKey, s.P.GeminiTasks: newKey} {
+		b, _ := os.ReadFile(p)
+		st, _ := os.Stat(p)
+		if string(b) != want+"\n" || st.Mode().Perm() != 0o600 {
+			t.Errorf("%s: %q %v", p, b, st.Mode())
+		}
+	}
+	var tasksProject string
+	for id, role := range c.projects {
+		if role == "tasks" {
+			tasksProject = id
+		}
+	}
+	if en := strings.Join(c.enabled[tasksProject], ","); !strings.Contains(en, "calendar-json.googleapis.com") || !strings.Contains(en, "tasks.googleapis.com") ||
+		!strings.Contains(en, "photoslibrary.googleapis.com") || !strings.Contains(en, google.Gemini) {
+		t.Errorf("the tasks project's APIs: %s", en)
+	}
+	if q := gOf[s].Creds().QuotaProject(); q != tasksProject {
+		t.Fatalf("her quota project %q, want %q", q, tasksProject)
+	}
+	gc := google.FromSource(gOf[s].Creds())
+	gc.CalendarURL = srv.URL + "/calendar"
+	c.mu.Unlock()
+	_, err := gc.Events(context.Background(), "primary", time.Hour, 1)
+	c.mu.Lock()
+	if err != nil || len(c.quota) != 1 || c.quota[0] != tasksProject {
+		t.Errorf("her Calendar call's quota project: %v %v", c.quota, err)
+	}
+	if v := view(s); v["restart"] != true {
+		t.Error("no restart offered")
+	}
+	if !strings.Contains(said(), "one for my voice and one for my tasks, and a key in each") {
+		t.Errorf("said: %v", said())
+	}
+	do(t, s, "setup_next", "")
+	if a := active(s); a["done"] != true || a["status"].(map[string]any)["ok"] != true {
+		t.Fatalf("Google done: %v", a)
+	}
+	// a second run: her keys are there, Gemini not chosen: no cloud step, nothing made; Google set
+	do(t, s, "setup_add", "google")
+	do(t, s, "setup_next", "")
+	do(t, s, "setup_skip", "") // signed in already with Nina's client: no new sign-in, and still hers (no fallback)
+	if a := active(s); a["done"] != true || a["status"].(map[string]any)["ok"] != true || c.creates != 2 || gOf[s].on(s).ninaRefusal() != "" {
+		t.Fatalf("the second run: %v, creates %d", a, c.creates)
+	}
+	_ = dir
+}
+
+// Google refuses Nina's own sign-in (her app in Testing, the account not a test user): its reason shown, Skip leads to
+// the person's own client (the old way), the refusal on that step too. CONTROL: the person who skips it gets there too.
+func TestNinasSignInRefused(t *testing.T) {
+	s, _, _, _, _ := phone(t, "")
+	do(t, s, "setup_add", "google")
+	do(t, s, "setup_next", "")
+	do(t, s, "setup_signin", "")
+	u, _ := url.Parse(active(s)["signin"].(map[string]any)["url"].(string))
+	resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/?state=%s&error=access_denied", gOf[s].SignInPort, u.Query().Get("state")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if r := active(s)["result"].(map[string]any); r["ok"] != false || !strings.Contains(fmt.Sprint(r["detail"]), "test users") {
+		t.Fatalf("refused: %v", r)
+	}
+	do(t, s, "setup_skip", "")
+	a := active(s)
+	if a["current"].(map[string]any)["id"] != "client" || !strings.Contains(fmt.Sprint(a["result"].(map[string]any)["detail"]), "access_denied") {
+		t.Fatalf("the fallback: %v", a)
+	}
+	// CONTROL: skipped by the person
+	s2, _, _, _, _ := phone(t, "")
+	do(t, s2, "setup_add", "google")
+	do(t, s2, "setup_next", "")
+	do(t, s2, "setup_skip", "")
+	if a := active(s2); a["current"].(map[string]any)["id"] != "client" || !strings.Contains(fmt.Sprint(a["result"].(map[string]any)["detail"]), "skipped") {
+		t.Fatalf("CONTROL: %v", a)
+	}
+}
+
+// Google Cloud's terms not accepted yet: the step says so (its page: the console, to accept them); its key step for
+// pasting appears with the reason; once accepted, Check makes them.
+func TestCloudTermsFirst(t *testing.T) {
+	scope := strings.Join(append(Scopes, cloudPlatform), " ")
+	s, c, _, _, said := phone(t, scope)
+	c.tos = true
+	do(t, s, "setup_add", "google")
+	do(t, s, "setup_next", "")
+	signIn(t, s)
+	do(t, s, "setup_next", "")
+	r := waitResult(t, s)
+	if r["ok"] != false || !strings.Contains(fmt.Sprint(r["detail"]), "terms of service") || !strings.Contains(fmt.Sprint(r["hint"]), "accept") {
+		t.Fatalf("the terms: %v", r)
+	}
+	if cur := active(s)["current"].(map[string]any); cur["url"] != "https://console.cloud.google.com/" {
+		t.Errorf("its page: %v", cur["url"])
+	}
+	if !strings.Contains(said(), "terms of service") {
+		t.Errorf("not said: %v", said())
+	}
+	if !gOf[s].on(s).needsCloud() || gOf[s].on(s).cloudFailed() == "" {
+		t.Error("the pasted key's step does not follow")
+	}
+	c.mu.Lock()
+	c.tos = false
+	c.mu.Unlock()
+	do(t, s, "setup_check", "")
+	if r := waitResult(t, s); r["ok"] != true || gOf[s].on(s).cloudFailed() != "" {
+		t.Fatalf("accepted, again: %v", r)
+	}
+}

@@ -108,7 +108,7 @@ func (c *Client) Download(ctx context.Context, p Picked) ([]byte, error) {
 		return nil, err
 	}
 	req, _ := http.NewRequestWithContext(ctx, "GET", p.URL+"=d", nil)
-	req.Header.Set("Authorization", "Bearer "+tok)
+	c.authorize(req, tok)
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		return nil, err

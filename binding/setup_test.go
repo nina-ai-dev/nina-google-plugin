@@ -120,9 +120,10 @@ func machine(t *testing.T, scope string) (*setup.Setup, string, *[]string) {
 	p := setup.Paths{Gemini: put("gemini.key", goodKey+"\n"), YouTube: filepath.Join(dir, "youtube.key"),
 		OpenRouter: put("openrouter.env", "OPENROUTER_API_KEY="+orKey+"\n"), Google: filepath.Join(dir, "google-token.json"),
 		Client: filepath.Join(dir, "google-oauth-client.json"), Clients: dir,
-		HassURL: srv.URL + "/hass", HassToken: put("hass.token", haTok), SearXNG: srv.URL + "/searxng"}
+		SearXNG: srv.URL + "/searxng"} // (HassURL, HassToken: gone from setup.Paths since nina-live v0.5: the Home Assistant plugin's)
 	s := setup.New(p)
 	g := New()
+	g.ClientFiles = nil // the person's own client (the fallback): Nina's own is cloud_test.go's (never this machine's file)
 	s.List = plugged(s.List, g.Integrations())
 	gOf[s] = g
 	s.E = setup.Endpoints{Gemini: srv.URL + "/gemini", YouTube: srv.URL + "/youtube", OpenRouter: srv.URL + "/openrouter",
@@ -379,7 +380,11 @@ func TestChoosingServices(t *testing.T) {
 		t.Errorf("the APIs page: %v", u)
 	}
 	do(t, s, "setup_done", "")
-	do(t, s, "setup_skip", "") // the sign-in skipped: on to the key
+	do(t, s, "setup_skip", "") // the sign-in skipped: on to her keys made in the person's projects (PROTOTYPE s-5621d2ba)
+	if id := active(s)["current"].(map[string]any)["id"]; id != "cloud" {
+		t.Fatalf("after the sign-in: %v", id)
+	}
+	do(t, s, "setup_skip", "") // those skipped too: on to the key, pasted
 	a := active(s)
 	if a["current"].(map[string]any)["id"] != "key" || a["result"].(map[string]any)["ok"] != false {
 		t.Fatalf("the key's step (no YouTube key yet): %v", a)

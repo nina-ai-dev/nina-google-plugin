@@ -81,6 +81,9 @@ func (c *Client) rpcH(ctx context.Context, server, method string, params, out an
 	b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params})
 	req, _ := http.NewRequestWithContext(ctx, "POST", server, bytes.NewReader(b))
 	req.Header.Set("Authorization", "Bearer "+tok)
+	if q, ok := c.Src.(interface{ QuotaProject() string }); ok && q.QuotaProject() != "" { // the person's project's quota (s-5621d2ba)
+		req.Header.Set("x-goog-user-project", q.QuotaProject())
+	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	if sid != "" {

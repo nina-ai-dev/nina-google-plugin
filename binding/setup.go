@@ -30,6 +30,7 @@ type Service struct {
 	Scopes         []string // the sign-in's permissions it needs
 	APIs           []string // the APIs enabled in the project beyond what Google's personal setup enables
 	Key            bool     // used with an API key
+	Workspace      []string // its Google API, enabled in her tasks project by the cloud step (its quota the person's: PROTOTYPE s-5621d2ba)
 	Off            string   // why it cannot be chosen yet ("": it can)
 }
 
@@ -39,8 +40,9 @@ const auth = "https://www.googleapis.com/auth/"
 // Google, its services by the person's choice). Personal mode's page enables the Workspace APIs; Photos,
 // YouTube and Gemini are enabled by the step after it.
 var Services = []Service{
-	{ID: "calendar", Title: "Calendar", Why: "your events, and the ones she adds", Scopes: []string{auth + "calendar.events"}},
-	{ID: "tasks", Title: "Tasks", Why: "your lists and to-dos", Scopes: []string{auth + "tasks"}},
+	{ID: "calendar", Title: "Calendar", Why: "your events, and the ones she adds", Scopes: []string{auth + "calendar.events"},
+		Workspace: []string{"calendar-json.googleapis.com"}},
+	{ID: "tasks", Title: "Tasks", Why: "your lists and to-dos", Scopes: []string{auth + "tasks"}, Workspace: []string{"tasks.googleapis.com"}},
 	{ID: "photos", Title: "Photos", Why: "her albums, and the photos you pick for her screen",
 		Scopes: []string{auth + "photoslibrary.readonly.appcreateddata", auth + "photoslibrary.appendonly", auth + "photospicker.mediaitems.readonly"},
 		APIs:   []string{"photoslibrary.googleapis.com", "photospicker.googleapis.com"}},
@@ -116,8 +118,8 @@ func (s *gs) scopes() []string {
 	return out
 }
 
-func (s *gs) needsSignIn() bool { return len(s.scopes()) > 0 }
-func (s *gs) needsKey() bool    { return s.chose("youtube") || s.chose("gemini") }
+// needsSignIn: a sign-in for the chosen services, or for the cloud step (her keys made in the person's projects)
+func (s *gs) needsSignIn() bool { return len(s.scopes()) > 0 || s.needsCloud() }
 
 // moreAPIs: the APIs the chosen services need beyond personal mode's (Photos, YouTube, Gemini)
 func (s *gs) moreAPIs() []string {
@@ -225,6 +227,9 @@ func checkClient(_ context.Context, s *gs, value string) setup.Result {
 	c, _, err := s.theClient(value)
 	if err != nil {
 		if value == "" {
+			if why := s.ninaRefusal(); why != "" { // why this step is here at all
+				return setup.Result{Detail: why + "; no OAuth client of yours kept yet"}
+			}
 			return setup.Result{Detail: "no OAuth client kept yet"}
 		}
 		return setup.Result{Detail: err.Error(), Hint: "That is not the client's file. On the client's page, press Download JSON, open the file, and paste all of it."}
@@ -264,6 +269,7 @@ func saveClient(s *gs, value string) error {
 type signin struct {
 	url, redirect, state, verifier string
 	asked                          []string // the scopes this sign-in asked for
+	nina                           bool     // with Nina's own client (its refusal: the person's own client, the fallback)
 	srv                            *http.Server
 }
 
@@ -274,7 +280,7 @@ var identity = []string{"openid", "email"}
 // granted (Google adds them to the grant: include_granted_scopes), else all the chosen ones; the account's
 // address each time.
 func (s *gs) askScopes(c client) []string {
-	want := s.scopes()
+	want := append(s.scopes(), s.cloudScopes()...) // Google Cloud's while her keys are missing (cloud.go)
 	if t := s.store().Token(); t != nil && t.ClientID == c.ClientID && len(t.Scopes) > 0 {
 		if m := creds.Missing(t.Scopes, want); len(m) > 0 {
 			want = m
@@ -286,7 +292,7 @@ func (s *gs) askScopes(c client) []string {
 // startSignIn listens on the loopback port for Google's redirect and puts the sign-in's page on her
 // screens (the person opens it in their own browser, on this machine: localhost).
 func (s *gs) startSignIn(in *setup.Integration, n int) error {
-	c, _, err := s.theClient("")
+	c, err := s.clientFor(in.Steps[n].ID)
 	if err != nil {
 		return errors.New("sign-in: " + err.Error() + " (the step before keeps it)")
 	}
@@ -298,7 +304,8 @@ func (s *gs) startSignIn(in *setup.Integration, n int) error {
 	sb, vb := make([]byte, 16), make([]byte, 32)
 	rand.Read(sb)
 	rand.Read(vb)
-	si := &signin{redirect: s.redirect(), state: hex.EncodeToString(sb), verifier: base64.RawURLEncoding.EncodeToString(vb), asked: s.askScopes(c)}
+	si := &signin{redirect: s.redirect(), state: hex.EncodeToString(sb), verifier: base64.RawURLEncoding.EncodeToString(vb), asked: s.askScopes(c),
+		nina: in.Steps[n].ID == "signin"}
 	sum := sha256.Sum256([]byte(si.verifier))
 	auth := s.E.GoogleAuth
 	if c.AuthURI != "" && s.E.GoogleAuth == setup.Google().GoogleAuth {
@@ -410,6 +417,10 @@ func (s *gs) signedInWith(r setup.Result) string {
 
 func (s *gs) exchange(c client, si *signin, q url.Values) setup.Result {
 	if e := q.Get("error"); e != "" {
+		if si.nina { // Nina's own client refused: the person's own client next (PROTOTYPE s-5621d2ba)
+			s.refuseNina(googleRefusal(e))
+			return setup.Result{Detail: googleRefusal(e), Hint: "Google refused my own sign-in. Press Skip: we make a sign-in of yours instead, a few more steps."}
+		}
 		h := "Google stopped the sign-in. Start it again, and allow every box on the consent page."
 		if e == "access_denied" {
 			h = "The sign-in was refused. If Google said the app is not verified, press Advanced, then Go to the app; if the account is not a test user, add it on the Audience page or publish the app."
@@ -453,6 +464,9 @@ func (s *gs) exchange(c client, si *signin, q url.Values) setup.Result {
 			lacking = append(lacking, strings.TrimPrefix(sc, "https://www.googleapis.com/auth/"))
 		}
 	}
+	if contains(si.asked, cloudPlatform) && !contains(granted, cloudPlatform) {
+		lacking = append(lacking, "cloud-platform (Google Cloud: to make my keys in your projects)")
+	}
 	if len(lacking) > 0 {
 		return setup.Result{Detail: "not allowed: " + strings.Join(lacking, ", "),
 			Hint: "Some boxes on Google's consent page were not ticked. Sign in again and tick all of them."}
@@ -461,6 +475,9 @@ func (s *gs) exchange(c client, si *signin, q url.Values) setup.Result {
 		Account: emailOf(t.IDToken), Granted: time.Now().UTC()}
 	if nt.Account == "" && old != nil {
 		nt.Account = old.Account
+	}
+	if old != nil && nt.Account == old.Account { // the person's project her calls count on: theirs still (the same account)
+		nt.QuotaProject = old.QuotaProject
 	}
 	if err := s.store().Save(nt); err != nil {
 		return setup.Result{Detail: "signed in, but the token could not be kept: " + err.Error()}
@@ -606,6 +623,20 @@ func htmlEscape(s string) string {
 // googleAct: the Google integration's own verbs (setup_services, setup_signout, setup_signin).
 func googleAct(ctx context.Context, s *gs, verb, arg string) (bool, error) {
 	switch verb {
+	case "skip": // Nina's own sign-in skipped: the person's own client's steps instead (the engine moves on)
+		if in, n, ok := s.Current(); ok && in.ID == "google" {
+			switch {
+			case in.Steps[n].ID == "signin" && s.ninaRefusal() == "":
+				if t := s.store().Token(); t == nil || t.ClientID != s.g.ClientID { // signed in with it already: on, as signed in
+					s.refuseNina("you skipped Nina's own sign-in")
+				}
+			case in.Steps[n].ID == "cloud" && s.cloudFailed() == "": // the keys made by her skipped: pasted ones instead
+				s.g.cloud.mu.Lock()
+				s.g.cloud.err = "you skipped it"
+				s.g.cloud.mu.Unlock()
+			}
+		}
+		return false, nil
 	case "services": // the Google services she may use ("calendar,tasks,photos")
 		if err := s.Choose(strings.Split(arg, ",")); err != nil {
 			return true, err

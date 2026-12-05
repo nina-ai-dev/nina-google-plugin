@@ -133,7 +133,7 @@ func (c *Client) Upload(ctx context.Context, album, name string, data []byte) er
 		return err
 	}
 	req, _ := http.NewRequestWithContext(ctx, "POST", c.photosURL()+"/uploads", bytes.NewReader(data))
-	req.Header.Set("Authorization", "Bearer "+tok)
+	c.authorize(req, tok)
 	req.Header.Set("Content-Type", "application/octet-stream")
 	req.Header.Set("X-Goog-Upload-Protocol", "raw")
 	req.Header.Set("X-Goog-Upload-File-Name", name)

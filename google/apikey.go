@@ -26,9 +26,14 @@ import (
 type KeyMaker struct {
 	HTTP    *http.Client
 	Token   string // an access token (Bearer)
-	Project string // the project's number (an OAuth client id's prefix) or id
+	Project string // the project's number (an OAuth client id's prefix) or id ("": calls on no project's quota: projects made, found)
 	Poll    time.Duration
 	Base    map[string]string // the services' base URLs (a test's server); nil: Google's
+	// RetryFor: how long a call Google refuses for now (a project or an API just made: 403, 404, 429, 5xx) is tried
+	// again (0: 90 s); a project's terms not accepted, a bad request: at once
+	RetryFor time.Duration
+
+	noUserProject bool // x-goog-user-project left out (the project cannot carry the quota of its own Service Usage call yet)
 }
 
 func (k *KeyMaker) base(svc string) string {
@@ -49,7 +54,9 @@ func (k *KeyMaker) do(ctx context.Context, method, url string, body any, out any
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+k.Token)
-	req.Header.Set("x-goog-user-project", k.Project)
+	if k.Project != "" && !k.noUserProject {
+		req.Header.Set("x-goog-user-project", k.Project)
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -64,17 +71,7 @@ func (k *KeyMaker) do(ctx context.Context, method, url string, body any, out any
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode/100 != 2 {
-		var e struct {
-			Error struct {
-				Message string `json:"message"`
-				Status  string `json:"status"`
-			} `json:"error"`
-		}
-		json.Unmarshal(b, &e)
-		if e.Error.Message != "" {
-			return fmt.Errorf("%s %s: %d %s: %s", method, strings.SplitN(url, "?", 2)[0], resp.StatusCode, e.Error.Status, e.Error.Message)
-		}
-		return fmt.Errorf("%s %s: %d", method, strings.SplitN(url, "?", 2)[0], resp.StatusCode)
+		return apiError(method, url, resp.StatusCode, b)
 	}
 	if out != nil {
 		return json.Unmarshal(b, out)
@@ -83,10 +80,10 @@ func (k *KeyMaker) do(ctx context.Context, method, url string, body any, out any
 }
 
 type operation struct {
-	Name     string          `json:"name"`
-	Done     bool            `json:"done"`
+	Name     string                    `json:"name"`
+	Done     bool                      `json:"done"`
 	Error    *struct{ Message string } `json:"error"`
-	Response json.RawMessage `json:"response"`
+	Response json.RawMessage           `json:"response"`
 }
 
 // wait polls an operation of the service until done (2 minutes at most).
@@ -120,14 +117,26 @@ func (k *KeyMaker) wait(ctx context.Context, svc, version string, op operation) 
 }
 
 // Enable turns the APIs on in the project (those on already: no change).
+// A project just made may not carry the quota of its own Service Usage call yet (its Service Usage API not on): the
+// call is made again without x-goog-user-project (on the sign-in client's project's quota).
 func (k *KeyMaker) Enable(ctx context.Context, services ...string) error {
-	var op operation
-	if err := k.do(ctx, "POST", k.base("serviceusage")+"/v1/projects/"+k.Project+"/services:batchEnable",
-		map[string]any{"serviceIds": services}, &op); err != nil {
+	return k.retry(ctx, func() error {
+		var op operation
+		err := k.do(ctx, "POST", k.base("serviceusage")+"/v1/projects/"+k.Project+"/services:batchEnable",
+			map[string]any{"serviceIds": services}, &op)
+		if e, ok := err.(*APIError); ok && k.Project != "" && !k.noUserProject && e.Code == 403 &&
+			(e.Reason == "USER_PROJECT_DENIED" || (e.Reason == "SERVICE_DISABLED" && strings.Contains(e.Message, "serviceusage"))) {
+			k.noUserProject = true
+			defer func() { k.noUserProject = false }()
+			err = k.do(ctx, "POST", k.base("serviceusage")+"/v1/projects/"+k.Project+"/services:batchEnable",
+				map[string]any{"serviceIds": services}, &op)
+		}
+		if err != nil {
+			return err
+		}
+		_, err = k.wait(ctx, "serviceusage", "v1", op)
 		return err
-	}
-	_, err := k.wait(ctx, "serviceusage", "v1", op)
-	return err
+	})
 }
 
 // Key is the project's key named name, restricted to the service (made if there is none): its string.
@@ -144,7 +153,7 @@ func (k *KeyMaker) Key(ctx context.Context, name, service string) (string, error
 			} `json:"restrictions"`
 		} `json:"keys"`
 	}
-	if err := k.do(ctx, "GET", keys, nil, &list); err != nil {
+	if err := k.retry(ctx, func() error { return k.do(ctx, "GET", keys, nil, &list) }); err != nil { // the API just enabled: a while
 		return "", err
 	}
 	for _, key := range list.Keys {
@@ -160,10 +169,12 @@ func (k *KeyMaker) Key(ctx context.Context, name, service string) (string, error
 		return s.KeyString, nil
 	}
 	var op operation
-	if err := k.do(ctx, "POST", keys, map[string]any{
-		"displayName":  name,
-		"restrictions": map[string]any{"apiTargets": []map[string]any{{"service": service}}},
-	}, &op); err != nil {
+	if err := k.retry(ctx, func() error {
+		return k.do(ctx, "POST", keys, map[string]any{
+			"displayName":  name,
+			"restrictions": map[string]any{"apiTargets": []map[string]any{{"service": service}}},
+		}, &op)
+	}); err != nil {
 		return "", err
 	}
 	op, err := k.wait(ctx, "apikeys", "v2", op)

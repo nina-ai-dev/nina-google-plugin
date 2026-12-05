@@ -32,6 +32,9 @@ type Token struct {
 	Scopes       []string  `json:"scopes,omitempty"`
 	Account      string    `json:"account,omitempty"`
 	Granted      time.Time `json:"granted,omitempty"`
+	// QuotaProject: the person's own project her Google calls count on (x-goog-user-project): her tasks project, made
+	// by her setup (PROTOTYPE s-5621d2ba); "": the OAuth client's project (the person's own client's: as before)
+	QuotaProject string `json:"quota_project,omitempty"`
 }
 
 // Health is what the setup shows of the credential (nothing secret).
@@ -283,6 +286,30 @@ func (s *Store) SignOut(ctx context.Context) error {
 	return revokeErr
 }
 
+// QuotaProject is the project her calls count on ("": the client's); it satisfies google.QuotaSource.
+func (s *Store) QuotaProject() string {
+	if t := s.Token(); t != nil {
+		return t.QuotaProject
+	}
+	return ""
+}
+
+// SetQuotaProject keeps the project her calls count on in her credential's file.
+func (s *Store) SetQuotaProject(project string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, err := s.load()
+	if err != nil {
+		return err
+	}
+	if t.QuotaProject == project {
+		return nil
+	}
+	n := *t
+	n.QuotaProject = project
+	return s.writeLocked(n, false)
+}
+
 // Transport adds the access token to each request (an http.Client for a Google API).
 func (s *Store) Transport(base http.RoundTripper) http.RoundTripper {
 	if base == nil {
@@ -295,6 +322,9 @@ func (s *Store) Transport(base http.RoundTripper) http.RoundTripper {
 		}
 		r = r.Clone(r.Context())
 		r.Header.Set("Authorization", "Bearer "+tok)
+		if q := s.QuotaProject(); q != "" {
+			r.Header.Set("x-goog-user-project", q)
+		}
 		return base.RoundTrip(r)
 	})
 }

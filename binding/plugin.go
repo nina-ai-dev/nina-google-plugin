@@ -30,9 +30,20 @@ type Google struct {
 	// this long (0: 3 s, 5 minutes): a phone's app in the background while the browser shows Google
 	RetryEvery, RetryFor time.Duration
 
-	mu     sync.Mutex
-	signin *signin
-	creds  *creds.Store // set by Wire (her config's token), else opened at the setup's Paths.Google
+	// ClientID, ClientFiles: Nina's own sign-in client (cloud.go: NinaDesktopClientID, NinaClientFiles; a test's)
+	ClientID    string
+	ClientFiles []string
+	// CloudBase, CloudPoll, CloudRetry: Google Cloud's APIs for the cloud step (a test's server; nil: Google's), its
+	// operations' polling and its retries (0: google.KeyMaker's)
+	CloudBase             map[string]string
+	CloudPoll, CloudRetry time.Duration
+
+	mu          sync.Mutex
+	signin      *signin
+	creds       *creds.Store // set by Wire (her config's token), else opened at the setup's Paths.Google
+	storeSet    *creds.Store // the credential store() has set up with the setup's endpoints
+	ninaRefused string       // why her sign-in is not Nina's own client's ("": it is): Google refused it, or the person skipped it
+	cloud       cloudJob     // her projects and keys being made (cloud.go)
 
 	cmu    sync.Mutex
 	chosen []string // the services the person lets her use (Services' ids)
@@ -40,7 +51,8 @@ type Google struct {
 
 // New is the plugin with its defaults: the sign-in on port 8765, Calendar, Tasks and Photos chosen.
 func New() *Google {
-	return &Google{SignInPort: 8765, chosen: []string{"calendar", "tasks", "photos"}}
+	return &Google{SignInPort: 8765, chosen: []string{"calendar", "tasks", "photos"},
+		ClientID: NinaDesktopClientID, ClientFiles: NinaClientFiles}
 }
 
 func (g *Google) Name() string { return Name }
@@ -60,17 +72,20 @@ func (s *gs) store() *creds.Store {
 		s.g.creds = creds.Open(setup.Expand(s.P.Google))
 	}
 	c := s.g.creds
+	if s.g.storeSet != c { // set up once per credential (each call setting it again raced with the cloud step's own calls)
+		s.g.storeSet = c
+		c.Want = s.scopes
+		if s.E.GoogleToken != "" {
+			c.TokenURL = s.E.GoogleToken
+		}
+		if s.E.GoogleRevoke != "" {
+			c.RevokeURL = s.E.GoogleRevoke
+		}
+		if s.HTTP != nil {
+			c.HTTP = s.HTTP
+		}
+	}
 	s.g.mu.Unlock()
-	c.Want = s.scopes
-	if s.E.GoogleToken != "" {
-		c.TokenURL = s.E.GoogleToken
-	}
-	if s.E.GoogleRevoke != "" {
-		c.RevokeURL = s.E.GoogleRevoke
-	}
-	if s.HTTP != nil {
-		c.HTTP = s.HTTP
-	}
 	return c
 }
 
@@ -162,27 +177,46 @@ func (g *Google) Integrations() []setup.Integration {
 					Text:  "Tick the Google services I may use. Gmail is not available yet.",
 					Say:   "Choose which of your Google services I may use, then press Next. Gmail is not available yet: Google keeps sending mail for its partners.",
 					Check: chk(checkServices)},
-				{ID: "client", Title: "Google's personal setup", Input: "client", When: when((*gs).needsSignIn), Page: func(*setup.Setup) string { return personalPage },
+				// PROTOTYPE (s-5621d2ba): Nina's own client, nothing to copy; the person's own client is the fallback below
+				{ID: "signin", Title: "Sign in with Google", Input: "signin", When: when(func(s *gs) bool { return s.needsSignIn() && s.useNina() }),
+					Extra: extra(signinExtra),
+					Text:  "Sign in with your Google account and allow every box. Nothing to copy.",
+					Say: "Press Sign in with Google, choose your account, and allow every box. I also ask for Google Cloud, once: " +
+						"with it I make my own projects and keys in your account, so you copy nothing. If Google refuses, press Skip, and we do it the longer way.",
+					Check: chk(checkGoogle)},
+				{ID: "client", Title: "Google's personal setup", Input: "client", When: when(func(s *gs) bool { return s.needsSignIn() && !s.useNina() }),
+					Page: func(*setup.Setup) string { return personalPage },
 					Text: "Google's page makes a project (personal-mode-app) and a Desktop app client: name it Nina, keep AI-powered agent ticked, agree, Continue; copy its ID and secret here.",
 					Say: "Google's personal setup page makes a new project for me, named personal-mode-app, and a Desktop app client. Name the client Nina, " +
 						"keep Use this client for an AI-powered agent ticked, tick that you agree to the Google API Services User Data Policy, and press Continue. " +
 						"Then copy the client ID and the client secret into my settings.",
 					Check: chk(checkClient), Save: save(saveClient), Extra: extra(clientsExtra)},
-				{ID: "apis", Title: "Enable the rest", When: when(func(s *gs) bool { return len(s.moreAPIs()) > 0 }),
+				{ID: "apis", Title: "Enable the rest", When: when(func(s *gs) bool { return !s.useNina() && len(s.moreAPIs()) > 0 }),
 					Page: func(s *setup.Setup) string {
 						return "https://console.cloud.google.com/flows/enableapi?apiid=" + strings.Join(g.on(s).moreAPIs(), ",")
 					},
 					Text: "For Photos, YouTube or Gemini: check the project is yours, Next, Enable; then Done.",
 					Say:  "This page enables the APIs for the services you chose beyond the calendar and tasks. Check that the project is the one you just made, press Next, then Enable, and come back to press Done."},
-				{ID: "signin", Title: "Sign in with Google", Input: "signin", When: when((*gs).needsSignIn), Extra: extra(signinExtra),
+				{ID: "signin_own", Title: "Sign in with Google", Input: "signin", When: when(func(s *gs) bool { return s.needsSignIn() && !s.useNina() }),
+					Extra: extra(signinExtra),
 					Text:  "Sign in: allow every box. If it says the app is not verified: Advanced, Go to Nina.",
 					Say:   "Press Sign in with Google, choose your account and allow every box. If Google says the app is not verified, press Advanced, then Go to Nina.",
 					Check: chk(checkGoogle)},
-				{ID: "key", Title: "An API key", Input: "secret", When: when((*gs).needsKey), URL: "https://console.cloud.google.com/apis/credentials",
-					Text: "Credentials: Create credentials, API key; name it Nina, APIs: YouTube Data API v3 only; Create; copy it here. Gemini keeps its AI Studio key.",
-					Say: "For YouTube I need an API key from this project. On the Credentials page press Create credentials, then API key. Name it Nina, and under " +
-						"APIs that can be accessed using this key choose YouTube Data API v3, and only that one: Google wants a service account before a key may reach Gemini, " +
-						"and Gemini keeps the key I have. Press Create, copy the key, and paste it into my settings.",
+				{ID: "cloud", Title: "My keys, in your projects", Input: "cloud", When: when((*gs).needsCloud), URL: "https://console.cloud.google.com/",
+					Text: "I make two Google Cloud projects of yours, one for my voice and one for my tasks, and a Gemini key in each. Wait here.",
+					Say: "Now I make two Google Cloud projects in your account, one for my voice and one for my tasks, so each has its own quota, " +
+						"and a Gemini key in each. It takes a minute or two: stay here, I tell you when it is done.",
+					Check: chk(checkCloud)},
+				{ID: "key", Title: "An API key", Input: "secret", When: when(func(s *gs) bool { return s.needsCloud() && s.cloudFailed() != "" }),
+					Page: func(st *setup.Setup) string {
+						if setup.ReadKey(st.P.Gemini) == "" {
+							return "https://aistudio.google.com/apikey"
+						}
+						return "https://console.cloud.google.com/apis/credentials"
+					},
+					Text: "I could not make my keys (Google's reason below). Make one yourself and paste it here.",
+					Say: "Google refused to let me make my keys; its reason is on the screen. Make a key yourself on the page I open: for Gemini, Google AI Studio's Create API key; " +
+						"for YouTube, the Credentials page's Create credentials, API key, restricted to the YouTube Data API v3. Copy the key and paste it into my settings.",
 					Check: chk(checkKeys), Save: save(saveKeys)},
 			}},
 		{ID: "youtube", Title: "YouTube key", Hidden: true, Why: "videos found by search on her screen", Needs: []string{"google_project"}, Optional: true,
@@ -243,7 +277,7 @@ func checkKeys(ctx context.Context, s *gs, value string) setup.Result {
 		id    string
 		check func(context.Context, *gs, string) setup.Result
 	}{{"youtube", checkYouTube}, {"gemini", func(ctx context.Context, s *gs, v string) setup.Result { return setup.CheckGemini(ctx, s.Setup, v) }}} {
-		if !s.chose(c.id) {
+		if c.id == "youtube" && !s.chose(c.id) || c.id == "gemini" && !s.wantGemini() {
 			continue
 		}
 		r := c.check(ctx, s, value)
@@ -263,7 +297,11 @@ func checkKeys(ctx context.Context, s *gs, value string) setup.Result {
 		}
 	}
 	if len(bad) > 0 {
-		return setup.Result{Detail: strings.Join(append(ok, bad...), "; "), Hint: hint}
+		d := strings.Join(append(ok, bad...), "; ")
+		if why := s.cloudFailed(); why != "" && value == "" { // why the person is asked to paste one
+			d = "I could not make them: " + why + ". " + d
+		}
+		return setup.Result{Detail: d, Hint: hint}
 	}
 	return setup.Result{OK: true, Detail: strings.Join(ok, "; ")}
 }
@@ -276,7 +314,7 @@ func saveKeys(s *gs, v string) error {
 			return err
 		}
 	}
-	if s.chose("gemini") {
+	if s.wantGemini() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		if !setup.CheckGemini(ctx, s.Setup, "").OK {
@@ -298,8 +336,8 @@ func googleStatus(ctx context.Context, s *gs) setup.Result {
 		}
 		parts = append(parts, r.Detail)
 	}
-	if s.needsKey() {
-		r := checkKeys(ctx, s, "")
+	if s.needsCloud() { // her keys (made in the person's projects, or pasted)
+		r := s.keysWork(ctx)
 		if !r.OK {
 			return r
 		}
