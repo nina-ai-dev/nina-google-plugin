@@ -49,13 +49,16 @@ func withPlay(t *testing.T, f *fakePlay) {
 	t.Cleanup(func() { SetPlatformAuth(nil) })
 }
 
-func waitFor(t *testing.T, what string, ok func() bool) {
+func waitFor(t *testing.T, what string, ok func() bool, last ...*string) {
 	t.Helper()
 	for i := 0; i < 500; i++ {
 		if ok() {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+	if len(last) > 0 {
+		t.Fatalf("never: %s (last: %s)", what, *last[0])
 	}
 	t.Fatalf("never: %s", what)
 }

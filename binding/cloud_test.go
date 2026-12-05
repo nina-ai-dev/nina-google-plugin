@@ -360,3 +360,38 @@ func TestBackToTheApp(t *testing.T) {
 		t.Errorf("desktop: %s", desk)
 	}
 }
+
+// Her setup's Google row while and after she is set up (the maintainer on the local harness, 2026-12-05): it says what
+// was chosen (not every service offered), and its status follows the sign-in and the cloud step at once: signed in as
+// the account, her keys in her projects, her services checked.
+func TestHerGoogleRowFollows(t *testing.T) {
+	scope := strings.Join(append(Scopes, cloudPlatform), " ")
+	s, _, _, _, _ := phone(t, scope)
+	do(t, s, "setup_add", s.KeysGuide())
+	row := func() map[string]any {
+		for _, e := range view(s)["integrations"].([]any) {
+			if m := e.(map[string]any); m["id"] == "google" {
+				return m
+			}
+		}
+		return nil
+	}
+	if w := row()["why"]; w != "Calendar, Tasks, Photos, Gemini and Her voice (Gemini Live)" {
+		t.Errorf("the row's line: %v", w)
+	}
+	do(t, s, "setup_next", "")
+	signIn(t, s)
+	waitFor(t, "the row: signed in", func() bool {
+		st, _ := row()["status"].(map[string]any)
+		return st != nil && strings.Contains(fmt.Sprint(st["detail"]), "signed in")
+	})
+	do(t, s, "setup_next", "")
+	waitResult(t, s)
+	var last string
+	waitFor(t, "the row: her keys and services", func() bool {
+		st, _ := row()["status"].(map[string]any)
+		d := fmt.Sprint(st["detail"])
+		last = d
+		return st["ok"] == true && strings.Contains(d, "keys in your projects nina-voice-") && strings.Contains(d, "nina-tasks-") && strings.Contains(d, "services: ")
+	}, &last)
+}

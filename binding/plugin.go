@@ -334,27 +334,97 @@ func saveKeys(s *gs, v string) error {
 	return nil
 }
 
-// googleStatus: each part the chosen services need, set and working
+// googleStatus: each part the chosen services need, as it is now (her setup's Google row): the sign-in ("signed in
+// as X"), her keys ("keys in your projects …"), her services ("services: …"); OK when every part works. Recomputed
+// after the sign-in and after the cloud step (restatus), not only at her start (the maintainer, 2026-12-05: the row
+// said "not signed in yet" while she was).
 func googleStatus(ctx context.Context, s *gs) setup.Result {
 	var parts []string
+	ok := true
+	signedIn := false
 	if s.needsSignIn() {
-		r := checkGoogle(ctx, s, "")
-		if !r.OK {
-			return r
+		h := s.store().Health(ctx)
+		switch h.State {
+		case "ok", "scope_missing":
+			signedIn = true
+			parts = append(parts, h.Detail)
+			ok = ok && h.State == "ok"
+		default:
+			parts = append(parts, h.Detail)
+			ok = false
 		}
-		parts = append(parts, r.Detail)
 	}
-	if s.needsCloud() { // her keys (made in the person's projects, or pasted)
+	made := false // her keys made in the person's projects (said even once Gemini no longer needs choosing)
+	if t := s.store().Token(); t != nil && len(t.Projects) > 0 {
+		made = true
+	}
+	if s.needsCloud() || made { // her keys (made in the person's projects, or pasted)
 		r := s.keysWork(ctx)
-		if !r.OK {
-			return r
+		d := r.Detail
+		if t := s.store().Token(); r.OK && t != nil && len(t.Projects) > 0 {
+			var ids []string
+			for _, role := range []string{"voice", "tasks"} {
+				if id := t.Projects[role]; id != "" {
+					ids = append(ids, id)
+				}
+			}
+			d = "keys in your projects " + strings.Join(ids, ", ")
+		} else if !r.OK && setup.ReadKey(s.tasksKeyPath()) == "" && setup.ReadKey(s.P.Gemini) == "" {
+			d = "her keys not made yet"
 		}
-		parts = append(parts, r.Detail)
+		parts = append(parts, d)
+		ok = ok && r.OK
+	}
+	if signedIn && len(s.scopes()) > 0 {
+		t := s.store().Token()
+		switch {
+		case t != nil && t.QuotaProject == "" && s.needsCloud() && (t.ClientID == s.g.ClientID || t.Source == creds.SourcePlay):
+			parts = append(parts, "services: checked once her projects are made")
+			ok = false
+		default:
+			r := s.googleAPIs(ctx)
+			parts = append(parts, "services: "+strings.TrimPrefix(strings.TrimPrefix(r.Detail, "my Google account works: "), "my Google account ("+accountOf(t)+") works: "))
+			ok = ok && r.OK
+		}
 	}
 	if len(parts) == 0 {
 		return setup.Result{Detail: "no Google service chosen"}
 	}
-	return setup.Result{OK: true, Detail: strings.Join(parts, "; ")}
+	return setup.Result{OK: ok, Detail: strings.Join(parts, "; ")}
+}
+
+func accountOf(t *creds.Token) string {
+	if t == nil {
+		return ""
+	}
+	return t.Account
+}
+
+// restatus: her setup's Google row recomputed now (a sign-in kept, her keys made), in the background.
+func (s *gs) restatus() {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		s.SetStatus("google", googleStatus(ctx, s))
+		s.Notify()
+	}()
+}
+
+// chosenSummary: what her setup's Google row says she is given: the services chosen (Gemini while she has no key).
+func (s *gs) chosenSummary() string {
+	var t []string
+	for _, sv := range Services {
+		if s.chose(sv.ID) || sv.ID == "gemini" && s.wantGemini() {
+			t = append(t, sv.Title)
+		}
+	}
+	switch len(t) {
+	case 0:
+		return "no Google service chosen yet"
+	case 1:
+		return t[0]
+	}
+	return strings.Join(t[:len(t)-1], ", ") + " and " + t[len(t)-1]
 }
 
 func andList(xs []string) string {

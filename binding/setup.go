@@ -415,6 +415,9 @@ func (s *gs) signedInWith(r setup.Result) string {
 		s.WantRestart()
 	}
 	s.Record("setup", map[string]any{"verb": "signed_in", "ok": r.OK, "detail": r.Detail})
+	if r.OK {
+		s.restatus() // her Google row: signed in now
+	}
 	s.Notify()
 	if r.OK {
 		if r.Say != "" {
@@ -718,6 +721,13 @@ func googleAct(ctx context.Context, s *gs, verb, arg string) (bool, error) {
 func googleViewOf(s *gs, v map[string]any) {
 	v["google_services"] = s.servicesView()
 	v["google"] = s.googleView()
+	if l, ok := v["integrations"].([]map[string]any); ok { // her Google row: what was chosen, not every service offered
+		for _, e := range l {
+			if e["id"] == "google" {
+				e["why"] = s.chosenSummary()
+			}
+		}
+	}
 }
 
 // clientsExtra, signinExtra: the client step's files found, the sign-in step's page (under the setup's lock).

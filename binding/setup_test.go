@@ -246,7 +246,7 @@ func TestANewKey(t *testing.T) {
 		t.Errorf("a key on her screens: %s", b)
 	}
 	do(t, s, "setup_next", "")
-	if view(s)["restart"] != true || !strings.Contains((*said)[len(*said)-1], "Restart") {
+	if view(s)["restart"] != true || !strings.Contains((*said)[len(*said)-1], "restart me") {
 		t.Errorf("a key written: her restart offered: %v %q", view(s)["restart"], *said)
 	}
 	// the env file's form: NAME=key

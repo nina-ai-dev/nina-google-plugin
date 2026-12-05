@@ -227,6 +227,9 @@ func (s *gs) runCloud() {
 	j.mu.Unlock()
 	s.StepResult("cloud", r)
 	s.Record("setup", map[string]any{"verb": "cloud", "integration": "google", "ok": r.OK, "detail": r.Detail})
+	if r.OK {
+		s.restatus() // her Google row: her keys made, her services checked on her project
+	}
 	s.Notify()
 	if r.OK {
 		if voice {
