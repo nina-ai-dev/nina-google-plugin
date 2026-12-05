@@ -119,8 +119,20 @@ func phone(t *testing.T, scope string) (*setup.Setup, *cloud, *httptest.Server, 
 	c, srv := newCloud(t)
 	g.CloudBase = map[string]string{"cloudresourcemanager": srv.URL, "serviceusage": srv.URL, "apikeys": srv.URL}
 	g.CloudPoll, g.CloudRetry = time.Millisecond, time.Second
+	ui := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { // Google's userinfo: the token's account
+		email := "ana@example.com"
+		if e, ok := tokenEmails.Load(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")); ok {
+			email = e.(string)
+		}
+		fmt.Fprintf(w, `{"sub":"1","email":%q,"email_verified":true}`, email)
+	}))
+	t.Cleanup(ui.Close)
+	g.UserInfo = ui.URL
 	return s, c, srv, dir, said
 }
+
+// tokenEmails: a test's access tokens and their accounts, as Google's userinfo says (else ana@example.com)
+var tokenEmails sync.Map
 
 func waitResult(t *testing.T, s *setup.Setup) map[string]any {
 	t.Helper()

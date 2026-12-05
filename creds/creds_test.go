@@ -3,6 +3,7 @@ package creds
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -233,3 +234,32 @@ func TestPlatformSignIn(t *testing.T) {
 		t.Fatal("still signed in")
 	}
 }
+
+// The Pixel, build 58: a sign-in kept without its account is never renewed silently (Play services would answer for
+// its default account): sign in again; a renewal answered for another account is refused and its token cleared.
+func TestPlatformNeverAnotherAccount(t *testing.T) {
+	f := &fakePlatform{}
+	s := Open(filepath.Join(t.TempDir(), "google-token.json"))
+	s.Platform = f
+	if err := s.Save(Token{Source: SourcePlay, ClientID: "android-id", Scopes: []string{"email"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AccessToken(context.Background()); !errors.Is(err, ErrConsentRequired) || len(f.calls) != 0 {
+		t.Fatalf("no account: %v %v", err, f.calls)
+	}
+	s.Save(Token{Source: SourcePlay, ClientID: "android-id", Scopes: []string{"email"}, Account: "pero@example.com"})
+	other := &otherAccount{}
+	s.Platform = other
+	if _, err := s.AccessToken(context.Background()); !errors.Is(err, ErrConsentRequired) || !strings.Contains(err.Error(), "dev@example.com") ||
+		other.cleared != "dev-token" {
+		t.Fatalf("another account's: %v (cleared %q)", err, other.cleared)
+	}
+}
+
+type otherAccount struct{ cleared string }
+
+func (*otherAccount) Available() bool { return true }
+func (*otherAccount) Authorize(_ context.Context, scopes []string, _ bool, _ string) (string, []string, string, int, error) {
+	return "dev-token", scopes, "dev@example.com", 0, nil
+}
+func (o *otherAccount) Clear(tok string) error { o.cleared = tok; return nil }

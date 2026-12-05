@@ -191,3 +191,78 @@ func TestTheAppKeptRunning(t *testing.T) {
 		t.Fatalf("holds: %v", calls)
 	}
 }
+
+// The Pixel, build 58 (the maintainer, 2026-12-05): the account chosen was not the token's, and no address came back;
+// the developer's projects were used. Now the token's own account (Google's userinfo) is kept and shown; a token of
+// another account than the one chosen is refused and cleared (nothing kept); an earlier sign-in's access token is
+// forgotten first; and her token is never renewed silently for no account (Play services' default).
+func TestTheAccountChosen(t *testing.T) {
+	scope := strings.Join(append(Scopes, cloudPlatform), " ")
+	s, c, _, _, _ := phone(t, scope)
+	gOf[s].ClientFiles = nil
+	tokenEmails.Store("dev-token", "developer@example.com")
+	tokenEmails.Store("pero-token", "pero.nina@example.com")
+	defer tokenEmails.Delete("dev-token")
+	defer tokenEmails.Delete("pero-token")
+	answer := "dev-token" // Play services answers with its default account's token, though Pero Nina was chosen
+	f := &fakePlay{available: true, answer: func(sc []string, interactive bool, acct string) (string, []string, string, int, error) {
+		if !interactive {
+			if acct == "" {
+				t.Errorf("a silent authorization for no account")
+			}
+			return answer, sc, acct, 3600, nil
+		}
+		return answer, sc, "pero.nina@example.com", 3600, nil
+	}}
+	withPlay(t, f)
+	do(t, s, "setup_add", s.KeysGuide())
+	do(t, s, "setup_next", "")
+	do(t, s, "setup_signin", "")
+	var last string
+	waitFor(t, "refused", func() bool {
+		r := signinResult(s)
+		last = fmt.Sprint(r)
+		return r != nil && strings.Contains(fmt.Sprint(r["detail"]), "developer@example.com, not of pero.nina@example.com")
+	}, &last)
+	if tok := gOf[s].on(s).store().Token(); tok != nil {
+		t.Fatalf("kept another account's sign-in: %+v", tok)
+	}
+	f.mu.Lock()
+	if !contains(f.cleared, "dev-token") {
+		t.Errorf("another account's token not cleared: %v", f.cleared)
+	}
+	f.mu.Unlock()
+
+	answer = "pero-token" // the chosen account's token
+	do(t, s, "setup_signin", "")
+	waitFor(t, "signed in as Pero Nina", func() bool {
+		r := signinResult(s)
+		last = fmt.Sprint(r)
+		return r != nil && r["ok"] == true && strings.Contains(fmt.Sprint(r["detail"]), "pero.nina@example.com")
+	}, &last)
+	if tok := gOf[s].on(s).store().Token(); tok == nil || tok.Account != "pero.nina@example.com" {
+		t.Fatalf("the account kept: %+v", tok)
+	}
+	do(t, s, "setup_next", "")
+	r := waitResult(t, s)
+	c.mu.Lock()
+	creates := c.creates
+	c.mu.Unlock()
+	if r["ok"] != true || creates != 2 {
+		t.Fatalf("the cloud step: %v (creates %d)", r, creates)
+	}
+	if st := fmt.Sprint(view(s)["integrations"]); !strings.Contains(st, "pero.nina@example.com") {
+		t.Errorf("her Google row without the address: %s", st)
+	}
+	// her token renewed: silently, for Pero Nina's account only
+	st := gOf[s].on(s).store()
+	st.ForgetAccess()
+	if tok, err := st.AccessToken(context.Background()); err != nil || tok != "pero-token" {
+		t.Fatalf("renewed: %q %v", tok, err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.cleared) < 2 {
+		t.Errorf("the earlier access token not forgotten: %v", f.cleared)
+	}
+}

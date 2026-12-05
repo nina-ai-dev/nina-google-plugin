@@ -2,6 +2,12 @@ package binding
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -125,6 +131,9 @@ func (s *gs) platformSignIn(p PlatformAuth, in *setup.Integration, n int) {
 		s.Notify()
 	}()
 	defer hold("your Google sign-in, on Google's screens")() // the app is behind Google Play services' screens
+	// no access token of an earlier sign-in is used again (the Pixel, build 58: another account's): forgotten first,
+	// at Play services too; the account is chosen on Android's own chooser (the app), never Play services' default
+	s.store().ForgetAccess()
 	// every scope each time: a token covers only the scopes asked (no include_granted_scopes here)
 	asked := append(append(s.scopes(), s.cloudScopes()...), identity...)
 	ctx, cancel := context.WithTimeout(context.Background(), PlatformWait)
@@ -154,13 +163,26 @@ func (s *gs) platformSignIn(p PlatformAuth, in *setup.Integration, n int) {
 			Hint: "Some boxes on Google's consent screen were not ticked. Sign in again and allow all of them."})
 		return
 	}
-	old := s.store().Token()
-	nt := creds.Token{Source: creds.SourcePlay, ClientID: NinaAndroidClientID, Scopes: granted, Account: acct,
-		Granted: time.Now().UTC()}
-	if nt.Account == "" && old != nil {
-		nt.Account = old.Account
+	// the token's own account, from Google (userinfo): the one chosen, or nothing is kept (the Pixel, build 58: the
+	// account picked was not the token's, and no address came back: the developer's projects were used)
+	who, err := s.tokenAccount(ctx, tok)
+	switch {
+	case err != nil:
+		p.Clear(tok)
+		s.signedInWith(setup.Result{Detail: "I could not tell which account signed in: " + err.Error(),
+			Hint: "Press Sign in again."})
+		return
+	case acct != "" && !strings.EqualFold(who, acct):
+		p.Clear(tok)
+		s.Record("setup", map[string]any{"verb": "signed_in", "ok": false, "detail": "android-play: the token is another account's"})
+		s.signedInWith(setup.Result{Detail: "Google gave me the sign-in of " + who + ", not of " + acct + ", the account you chose; I kept nothing",
+			Hint: "Press Sign in again and choose your account."})
+		return
 	}
-	if old != nil && nt.Account == old.Account { // the person's projects: theirs still (the same account)
+	old := s.store().Token()
+	nt := creds.Token{Source: creds.SourcePlay, ClientID: NinaAndroidClientID, Scopes: granted, Account: who,
+		Granted: time.Now().UTC()}
+	if old != nil && old.Account != "" && strings.EqualFold(nt.Account, old.Account) { // the person's projects: theirs still (the same account)
 		nt.QuotaProject, nt.Projects = old.QuotaProject, old.Projects
 	}
 	if err := s.store().SaveWithAccess(nt, tok, exp); err != nil {
@@ -170,4 +192,34 @@ func (s *gs) platformSignIn(p PlatformAuth, in *setup.Integration, n int) {
 	cctx, ccancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer ccancel()
 	s.signedInWith(s.afterSignIn(cctx, true, nt))
+}
+
+// tokenAccount is the address of the account an access token is for, as Google says (userinfo, with the email scope
+// her sign-in asks).
+func (s *gs) tokenAccount(ctx context.Context, tok string) (string, error) {
+	u := s.g.UserInfo
+	if u == "" {
+		u = "https://www.googleapis.com/oauth2/v3/userinfo"
+	}
+	req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Authorization", "Bearer "+tok)
+	resp, err := s.http().Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	var v struct {
+		Email    string `json:"email"`
+		Verified any    `json:"email_verified"`
+	}
+	if resp.StatusCode != 200 {
+		return "", fmt.Errorf("Google's userinfo: %s", resp.Status)
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&v); err != nil || v.Email == "" {
+		return "", errors.New("Google's userinfo gave no address")
+	}
+	return v.Email, nil
 }

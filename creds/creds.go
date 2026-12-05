@@ -247,7 +247,11 @@ func (s *Store) platformToken(ctx context.Context, t *Token) (string, error) {
 		s.Platform.Clear(s.access)
 		s.access = ""
 	}
-	tok, _, _, exp, err := s.Platform.Authorize(ctx, t.Scopes, false, t.Account)
+	if t.Account == "" { // never silently for no account: Play services would answer with its default one (the Pixel, build 58)
+		s.last = ErrConsentRequired
+		return "", s.last
+	}
+	tok, _, acct, exp, err := s.Platform.Authorize(ctx, t.Scopes, false, t.Account)
 	if err != nil {
 		if PlatformCode(err) == "consent_required" {
 			s.last = ErrConsentRequired
@@ -256,8 +260,24 @@ func (s *Store) platformToken(ctx context.Context, t *Token) (string, error) {
 		}
 		return "", s.last
 	}
+	if acct != "" && !strings.EqualFold(acct, t.Account) { // another account's token: not used
+		s.Platform.Clear(tok)
+		s.last = fmt.Errorf("Google Play services gave the token of %s, not of %s: %w", acct, t.Account, ErrConsentRequired)
+		return "", s.last
+	}
 	s.setAccess(tok, exp)
 	return tok, nil
+}
+
+// ForgetAccess drops the cached access token (at Google Play services too, for a phone's): a new sign-in never uses an
+// earlier one.
+func (s *Store) ForgetAccess() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.access != "" && s.Platform != nil {
+		s.Platform.Clear(s.access)
+	}
+	s.access, s.until = "", time.Time{}
 }
 
 // setAccess caches an access token for its life (expiresIn seconds; 0: PlatformLifetime) less PlatformMargin. Under mu.
