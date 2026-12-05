@@ -64,24 +64,8 @@ func (s *gs) ninaClient() (client, bool) {
 
 // useNina: her sign-in is Nina's own client's (it is here, and Google has not refused it, nor the person skipped it)
 func (s *gs) useNina() bool {
-	if _, ok := s.ninaClient(); !ok && platformAvailable() == nil { // her phone's Google Play services: no client file needed
-		return false
-	}
-	s.g.mu.Lock()
-	defer s.g.mu.Unlock()
-	return s.g.ninaRefused == ""
-}
-
-func (s *gs) refuseNina(why string) {
-	s.g.mu.Lock()
-	s.g.ninaRefused = why
-	s.g.mu.Unlock()
-}
-
-func (s *gs) ninaRefusal() string {
-	s.g.mu.Lock()
-	defer s.g.mu.Unlock()
-	return s.g.ninaRefused
+	_, ok := s.ninaClient()
+	return ok || platformAvailable() != nil // her phone's Google Play services: no client file needed
 }
 
 // wantGemini: her Gemini keys are this integration's to make: Gemini chosen, or she has no Gemini key at all (her
@@ -126,7 +110,7 @@ type cloudJob struct {
 	running  bool
 	progress string
 	result   *setup.Result
-	err      string // the last failure's reason ("": none): the pasted key's step shows it
+	err      string // the last failure's reason ("": none): the cloud step says it (and opens the console for its terms)
 }
 
 func (j *cloudJob) state() (running bool, progress string, r *setup.Result) {
@@ -280,7 +264,7 @@ func (s *gs) provision(ctx context.Context, progress func(string)) setup.Result 
 			m = m[:300] + "…"
 		}
 		return setup.Result{Detail: "Google refused: " + m,
-			Hint: "Google refused to make my projects or keys. Press Check to try again, or Skip this step: then you paste a key yourself."}
+			Hint: "Google refused to make my projects or keys: its reason is above. Press Check to try again."}
 	}
 	write := func(path, key string) error {
 		if path == "" || key == "" {
@@ -349,14 +333,10 @@ func (s *gs) cloudScopes() []string {
 
 var errNoNinaClient = errors.New("Nina's own sign-in client is not on this device")
 
-// clientFor: the client of the sign-in step n: Nina's own (step signin), else the person's (step signin_own)
-func (s *gs) clientFor(step string) (client, error) {
-	if step == "signin" {
-		if c, ok := s.ninaClient(); ok {
-			return c, nil
-		}
-		return client{}, errNoNinaClient
+// clientFor: Nina's own sign-in client (the only one: no client of the person's is asked for)
+func (s *gs) clientFor(string) (client, error) {
+	if c, ok := s.ninaClient(); ok {
+		return c, nil
 	}
-	c, _, err := s.theClient("")
-	return c, err
+	return client{}, errNoNinaClient
 }

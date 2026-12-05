@@ -210,17 +210,20 @@ func TestNothingToCopy(t *testing.T) {
 	// a second run: her keys are there, Gemini not chosen: no cloud step, nothing made; Google set
 	do(t, s, "setup_add", "google")
 	do(t, s, "setup_next", "")
-	do(t, s, "setup_skip", "") // signed in already with Nina's client: no new sign-in, and still hers (no fallback)
-	if a := active(s); a["done"] != true || a["status"].(map[string]any)["ok"] != true || c.creates != 2 || gOf[s].on(s).ninaRefusal() != "" {
+	do(t, s, "setup_check", "") // signed in already with Nina's client: no new sign-in
+	do(t, s, "setup_next", "")
+	if a := active(s); a["done"] != true || a["status"].(map[string]any)["ok"] != true || c.creates != 2 {
 		t.Fatalf("the second run: %v, creates %d", a, c.creates)
 	}
 	_ = dir
 }
 
-// Google refuses Nina's own sign-in (her app in Testing, the account not a test user): its reason shown, Skip leads to
-// the person's own client (the old way), the refusal on that step too. CONTROL: the person who skips it gets there too.
+// Google refuses Nina's own sign-in (her app in Testing, the account not a test user): no other way (the maintainer,
+// 2026-12-05): Google's reason said plainly, "Sign in again" offered; signing in again works. Skip leads to no step
+// of a client of the person's, nor to a key to paste: only her own steps (services, signin, cloud) are ever shown.
 func TestNinasSignInRefused(t *testing.T) {
-	s, _, _, _, _ := phone(t, "")
+	scope := strings.Join(append(Scopes, cloudPlatform), " ")
+	s, _, _, _, said := phone(t, scope)
 	do(t, s, "setup_add", "google")
 	do(t, s, "setup_next", "")
 	do(t, s, "setup_signin", "")
@@ -230,26 +233,41 @@ func TestNinasSignInRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if r := active(s)["result"].(map[string]any); r["ok"] != false || !strings.Contains(fmt.Sprint(r["detail"]), "test users") {
+	r := active(s)["result"].(map[string]any)
+	if r["ok"] != false || !strings.Contains(fmt.Sprint(r["detail"]), "test users") || !strings.Contains(fmt.Sprint(r["hint"]), "Press Sign in again") {
 		t.Fatalf("refused: %v", r)
 	}
-	do(t, s, "setup_skip", "")
-	a := active(s)
-	if a["current"].(map[string]any)["id"] != "client" || !strings.Contains(fmt.Sprint(a["result"].(map[string]any)["detail"]), "access_denied") {
-		t.Fatalf("the fallback: %v", a)
+	if id := active(s)["current"].(map[string]any)["id"]; id != "signin" {
+		t.Fatalf("after the refusal: %v", id)
 	}
-	// CONTROL: skipped by the person
-	s2, _, _, _, _ := phone(t, "")
+	for _, w := range []string{"Skip", "paste", "longer way", "your own client"} {
+		if strings.Contains(said(), w) {
+			t.Errorf("said %q: %s", w, said())
+		}
+	}
+	signIn(t, s) // again: signed in
+	if r := active(s)["result"].(map[string]any); r["ok"] != true {
+		t.Fatalf("signed in again: %v", r)
+	}
+	// skipping every step: only her own steps, never a client's or a key's
+	s2, _, _, _, _ := phone(t, scope)
 	do(t, s2, "setup_add", "google")
-	do(t, s2, "setup_next", "")
-	do(t, s2, "setup_skip", "")
-	if a := active(s2); a["current"].(map[string]any)["id"] != "client" || !strings.Contains(fmt.Sprint(a["result"].(map[string]any)["detail"]), "skipped") {
-		t.Fatalf("CONTROL: %v", a)
+	seen := []string{}
+	for i := 0; i < 6; i++ {
+		a := active(s2)
+		if a["done"] == true {
+			break
+		}
+		seen = append(seen, fmt.Sprint(a["current"].(map[string]any)["id"]))
+		do(t, s2, "setup_skip", "")
+	}
+	if fmt.Sprint(seen) != "[services signin cloud]" {
+		t.Errorf("the steps shown: %v", seen)
 	}
 }
 
-// Google Cloud's terms not accepted yet: the step says so (its page: the console, to accept them); its key step for
-// pasting appears with the reason; once accepted, Check makes them.
+// Google Cloud's terms not accepted yet: the step says so (its page: the console, to accept them); once accepted,
+// Check makes them.
 func TestCloudTermsFirst(t *testing.T) {
 	scope := strings.Join(append(Scopes, cloudPlatform), " ")
 	s, c, _, _, said := phone(t, scope)
@@ -274,7 +292,7 @@ func TestCloudTermsFirst(t *testing.T) {
 		t.Errorf("not said: %v", said())
 	}
 	if !gOf[s].on(s).needsCloud() || gOf[s].on(s).cloudFailed() == "" {
-		t.Error("the pasted key's step does not follow")
+		t.Error("the refusal not kept for the step's page")
 	}
 	c.mu.Lock()
 	c.tos = false

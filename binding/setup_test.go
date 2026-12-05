@@ -128,7 +128,9 @@ func machine(t *testing.T, scope string) (*setup.Setup, string, *[]string) {
 		SearXNG: srv.URL + "/searxng"} // (HassURL, HassToken: gone from setup.Paths since nina-live v0.5: the Home Assistant plugin's)
 	s := setup.New(p)
 	g := New()
-	g.ClientFiles = nil // the person's own client (the fallback): Nina's own is cloud_test.go's (never this machine's file)
+	// Nina's own sign-in client (the only one): a test's, never this machine's file
+	nc := put("nina-signin-desktop.json", `{"installed":{"client_id":"nina-id.apps.googleusercontent.com","client_secret":"nina-sec","redirect_uris":["http://localhost"]}}`)
+	g.ClientID, g.ClientFiles = "nina-id.apps.googleusercontent.com", []string{nc}
 	s.List = plugged(s.List, g.Integrations())
 	gOf[s] = g
 	s.E = setup.Endpoints{Gemini: srv.URL + "/gemini", YouTube: srv.URL + "/youtube", OpenRouter: srv.URL + "/openrouter",
@@ -203,15 +205,15 @@ func TestEveryActionTellsHerScreens(t *testing.T) {
 	s, _, said := machine(t, "")
 	n := 0
 	s.Changed = func() { n++ }
-	for _, a := range [][2]string{{"setup_status", ""}, {"setup_add", "youtube"}, {"setup_say", ""}, {"setup_skip", ""}, {"setup_close", ""}} {
+	for _, a := range [][2]string{{"setup_status", ""}, {"setup_add", "google"}, {"setup_say", ""}, {"setup_skip", ""}, {"setup_close", ""}} {
 		before := n
 		do(t, s, a[0], a[1])
 		if n != before+1 {
 			t.Errorf("%s: her screens not told", a[0])
 		}
 	}
-	// a key not set yet: how to make it is what she says
-	if len(*said) < 1 || !strings.Contains((*said)[0], "Create credentials") {
+	// her Google guide: what to choose is what she says
+	if len(*said) < 1 || !strings.Contains((*said)[0], "You chose") {
 		t.Errorf("narrated: %q", *said)
 	}
 }
@@ -260,31 +262,9 @@ func TestANewKey(t *testing.T) {
 	}
 }
 
-// TestTheProjectInOneStep: a project made before is one step (the shortcut); a new one is the person's
-// word, step by step.
-func TestTheProjectInOneStep(t *testing.T) {
-	s, _, _ := machine(t, "")
-	do(t, s, "setup_add", "google_project")
-	if c := active(s)["current"].(map[string]any); c["shortcut"] != "I have one already" || c["manual"] != true {
-		t.Errorf("the first step: %v", c)
-	}
-	do(t, s, "setup_done", "")
-	if a := active(s); a["done"] != true || a["status"].(map[string]any)["ok"] != true {
-		t.Errorf("the shortcut: %v", a)
-	}
-	s2, _, said := machine(t, "")
-	do(t, s2, "setup_add", "google_project")
-	for i := 0; i < 5; i++ {
-		do(t, s2, "setup_next", "")
-	}
-	if a := active(s2); a["done"] != true || a["status"].(map[string]any)["ok"] != true || len(*said) != 6 {
-		t.Errorf("made step by step: %v, said %d", a, len(*said))
-	}
-}
-
-// TestTheGoogleSignIn: the services chosen; Google's personal setup's client pasted (its ID and secret) and
-// kept; the rest of the APIs; the sign-in's redirect gives the refresh token for the chosen services' scopes,
-// kept, and each chosen service answers with it.
+// TestTheGoogleSignIn: the services chosen; the sign-in with Nina's own client (nothing pasted, no page), the
+// account chosen; the redirect gives the refresh token for the chosen services' scopes, kept, and each chosen
+// service answers with it.
 func TestTheGoogleSignIn(t *testing.T) {
 	s, dir, said := machine(t, strings.Join(Scopes[:5], " "))
 	do(t, s, "setup_add", "google")
@@ -295,37 +275,19 @@ func TestTheGoogleSignIn(t *testing.T) {
 		t.Errorf("said: %q", *said)
 	}
 	do(t, s, "setup_next", "")
-	cur := active(s)["current"].(map[string]any)
-	if cur["id"] != "client" || !strings.Contains(cur["url"].(string), "auth/overview/personal") || !strings.Contains(cur["url"].(string), "isAgent=true") {
-		t.Errorf("the client's step: %v", cur)
+	if cur := active(s)["current"].(map[string]any); cur["id"] != "signin" || cur["url"] != "" { // Nina's own client: nothing to copy, no page
+		t.Errorf("the sign-in's step: %v", cur)
 	}
-	do(t, s, "setup_value", `{"nope":1}`)
-	if r := active(s)["result"].(map[string]any); r["ok"] != false {
-		t.Errorf("not a client: %v", r)
-	}
-	cl := `{"installed":{"client_id":"id-1.apps","client_secret":"sec-1"}}` // as her screen makes it of the two fields
-	do(t, s, "setup_value", cl)
-	if b, _ := os.ReadFile(filepath.Join(dir, "google-oauth-client.json")); string(b) != cl {
-		t.Errorf("the client not kept: %q", b)
-	}
-	if view(s)["restart"] != false { // a client is read by the sign-in, not at her start (claudia's test)
-		t.Error("restart offered for an OAuth client")
-	}
-	do(t, s, "setup_next", "")
-	cur = active(s)["current"].(map[string]any)
-	if cur["id"] != "apis" || cur["url"] != "https://console.cloud.google.com/flows/enableapi?apiid=photoslibrary.googleapis.com,photospicker.googleapis.com" {
-		t.Errorf("the rest of the APIs: %v", cur)
-	}
-	do(t, s, "setup_done", "")
 	do(t, s, "setup_signin", "")
 	si := active(s)["signin"].(map[string]any)
 	u, _ := url.Parse(si["url"].(string))
 	if u.Query().Get("redirect_uri") != fmt.Sprintf("http://localhost:%d/", gOf[s].SignInPort) || u.Query().Get("access_type") != "offline" ||
 		u.Query().Get("scope") != strings.Join(Scopes[:5], " ")+" openid email" || u.Query().Get("include_granted_scopes") != "true" ||
-		u.Query().Get("code_challenge_method") != "S256" || u.Query().Get("code_challenge") == "" {
+		u.Query().Get("code_challenge_method") != "S256" || u.Query().Get("code_challenge") == "" ||
+		u.Query().Get("client_id") != "nina-id.apps.googleusercontent.com" || u.Query().Get("prompt") != "select_account consent" {
 		t.Fatalf("the sign-in's page: %s", u)
 	}
-	if b, _ := json.Marshal(s.View()); strings.Contains(string(b), "sec-1") {
+	if b, _ := json.Marshal(s.View()); strings.Contains(string(b), "nina-sec") {
 		t.Errorf("the client's secret on her screens")
 	}
 	resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/?state=wrong&code=the-code", gOf[s].SignInPort))
@@ -338,7 +300,7 @@ func TestTheGoogleSignIn(t *testing.T) {
 	}
 	var tok map[string]any
 	b, _ := os.ReadFile(filepath.Join(dir, "google-token.json"))
-	if json.Unmarshal(b, &tok); tok["refresh_token"] != "the-refresh" || tok["client_id"] != "id-1.apps" {
+	if json.Unmarshal(b, &tok); tok["refresh_token"] != "the-refresh" || tok["client_id"] != "nina-id.apps.googleusercontent.com" {
 		t.Errorf("the token: %v", tok)
 	}
 	if r := active(s)["result"].(map[string]any); r["ok"] != true || r["detail"] != "my Google account works: calendar, tasks, photos" {
@@ -348,23 +310,10 @@ func TestTheGoogleSignIn(t *testing.T) {
 	if a := active(s); a["done"] != true || a["status"].(map[string]any)["ok"] != true {
 		t.Errorf("google done: %v", a)
 	}
-	// a client found among the files: chosen by name
-	s2, _, _ := machine(t, "")
-	os.WriteFile(filepath.Join(s2.P.Clients, "made-before.json"), []byte(cl), 0o600)
-	do(t, s2, "setup_add", "google")
-	do(t, s2, "setup_next", "")
-	if c := active(s2)["clients"].([]any); len(c) != 1 || c[0] != "made-before.json" {
-		t.Errorf("clients found: %v", c)
-	}
-	do(t, s2, "setup_value", "file:made-before.json")
-	if r := active(s2)["result"].(map[string]any); r["ok"] != true {
-		t.Errorf("the client chosen: %v", r)
-	}
 }
 
 // TestChoosingServices: the steps follow the choice: no Photos, no sign-in for Photos' scopes; YouTube and
-// Gemini: their APIs and one key, written for YouTube and not over the Gemini key she has; Gmail offered (its MCP
-// server), an unknown service refused.
+// Gemini: her keys made by the cloud step (no key pasted); Gmail offered (its MCP server), an unknown service refused.
 func TestChoosingServices(t *testing.T) {
 	s, dir, _ := machine(t, "")
 	if _, err := s.Action("setup_services", "calendar,fax"); err == nil || !strings.Contains(err.Error(), "no Google service") {
@@ -379,25 +328,16 @@ func TestChoosingServices(t *testing.T) {
 	}
 	do(t, s, "setup_add", "google")
 	do(t, s, "setup_next", "")
-	os.WriteFile(s.P.Client, []byte(`{"installed":{"client_id":"id-3","client_secret":"sec-3"}}`), 0o600)
-	do(t, s, "setup_check", "")
-	do(t, s, "setup_next", "")
-	if u := active(s)["current"].(map[string]any)["url"]; u != "https://console.cloud.google.com/flows/enableapi?apiid=youtube.googleapis.com,generativelanguage.googleapis.com" {
-		t.Errorf("the APIs page: %v", u)
+	if id := active(s)["current"].(map[string]any)["id"]; id != "signin" {
+		t.Fatalf("after the services: %v", id)
 	}
-	do(t, s, "setup_done", "")
-	do(t, s, "setup_skip", "") // the sign-in skipped: on to her keys made in the person's projects (PROTOTYPE s-5621d2ba)
+	do(t, s, "setup_skip", "") // the sign-in skipped: her keys made in the person's projects next (YouTube's too)
 	if id := active(s)["current"].(map[string]any)["id"]; id != "cloud" {
 		t.Fatalf("after the sign-in: %v", id)
 	}
-	do(t, s, "setup_skip", "") // those skipped too: on to the key, pasted
-	a := active(s)
-	if a["current"].(map[string]any)["id"] != "key" || a["result"].(map[string]any)["ok"] != false {
-		t.Fatalf("the key's step (no YouTube key yet): %v", a)
-	}
-	do(t, s, "setup_value", newKey)
-	if b, _ := os.ReadFile(filepath.Join(dir, "youtube.key")); string(b) != newKey+"\n" {
-		t.Errorf("youtube's key: %q", b)
+	do(t, s, "setup_skip", "") // skipped too: done, nothing to paste
+	if a := active(s); a["done"] != true {
+		t.Fatalf("no step after her keys: %v", a)
 	}
 	if b, _ := os.ReadFile(filepath.Join(dir, "gemini.key")); string(b) != goodKey+"\n" {
 		t.Errorf("the Gemini key she has replaced: %q", b)
@@ -422,11 +362,8 @@ func TestChoosingServices(t *testing.T) {
 // TestAScopeNotGiven: a box left unticked on Google's consent page: no token kept, the person told.
 func TestAScopeNotGiven(t *testing.T) {
 	s, dir, said := machine(t, Scopes[0]+" "+Scopes[1])
-	os.WriteFile(s.P.Client, []byte(`{"installed":{"client_id":"id-2","client_secret":"sec-2"}}`), 0o600)
 	do(t, s, "setup_add", "google")
 	do(t, s, "setup_next", "") // the services
-	do(t, s, "setup_next", "") // the client (the file kept)
-	do(t, s, "setup_done", "") // the rest of the APIs
 	do(t, s, "setup_signin", "")
 	u, _ := url.Parse(active(s)["signin"].(map[string]any)["url"].(string))
 	http.Get(fmt.Sprintf("http://127.0.0.1:%d/?state=%s&code=the-code", gOf[s].SignInPort, u.Query().Get("state")))
@@ -445,9 +382,10 @@ func TestAScopeNotGiven(t *testing.T) {
 // link is checked when it is done.
 func TestSkipping(t *testing.T) {
 	s, _, said := machine(t, "")
-	do(t, s, "setup_add", "youtube")
-	do(t, s, "setup_skip", "")
-	if a := active(s); a["done"] != true || a["status"].(map[string]any)["ok"] != false || len(a["skipped"].([]any)) != 1 {
+	do(t, s, "setup_add", "google")
+	do(t, s, "setup_skip", "") // the services
+	do(t, s, "setup_skip", "") // the sign-in
+	if a := active(s); a["done"] != true || a["status"].(map[string]any)["ok"] != false || len(a["skipped"].([]any)) != 2 {
 		t.Errorf("skipped: %v", a)
 	}
 	if !strings.Contains((*said)[len(*said)-1], "skipped") {
@@ -498,8 +436,9 @@ func signIn(t *testing.T, s *setup.Setup) *url.URL {
 func TestIncrementalConsent(t *testing.T) {
 	photos := strings.Join(Scopes[2:5], " ")
 	s, dir, _ := machine(t, photos)
-	cl := `{"installed":{"client_id":"id-incremental","client_secret":"sec-2"}}`
-	os.WriteFile(filepath.Join(dir, "google-oauth-client.json"), []byte(cl), 0o600)
+	cl := `{"installed":{"client_id":"id-incremental","client_secret":"sec-2"}}` // Nina's own client, this test's id
+	os.WriteFile(gOf[s].ClientFiles[0], []byte(cl), 0o600)
+	gOf[s].ClientID = "id-incremental"
 	old, _ := json.Marshal(creds.Token{ClientID: "id-incremental", ClientSecret: "sec-2", RefreshToken: "the-refresh", Scopes: Scopes[:2]})
 	os.WriteFile(filepath.Join(dir, "google-token.json"), old, 0o600)
 	do(t, s, "setup_add", "google")
@@ -561,61 +500,11 @@ func TestSignOut(t *testing.T) {
 	}
 }
 
-// TestDesktopClientOnly: Google's personal setup makes a Desktop app client: a Web client pasted is refused,
-// and a Web client kept from an older setup shows as not this step's (not as a ✓).
-func TestDesktopClientOnly(t *testing.T) {
-	s, dir, _ := machine(t, "")
-	web := `{"web":{"client_id":"w.apps","client_secret":"ws","redirect_uris":["https://my.home-assistant.io/redirect/oauth"]}}`
-	os.WriteFile(filepath.Join(dir, "google-oauth-client.json"), []byte(web), 0o600)
-	do(t, s, "setup_add", "google")
-	do(t, s, "setup_next", "")
-	if r := active(s)["result"].(map[string]any); r["ok"] != false || !strings.Contains(r["detail"].(string), "not the Desktop app client") {
-		t.Errorf("a kept web client on entering: %v", r)
-	}
-	do(t, s, "setup_value", web)
-	if r := active(s)["result"].(map[string]any); r["ok"] != false || !strings.Contains(r["detail"].(string), "Desktop app client") {
-		t.Errorf("a web client pasted: %v", r)
-	}
-	do(t, s, "setup_value", `{"installed":{"client_id":"d.apps","client_secret":"ds"}}`)
-	if r := active(s)["result"].(map[string]any); r["ok"] != true {
-		t.Errorf("a desktop client: %v", r)
-	}
-}
-
-// TestAKeyForYouTubeOnly: the personal project's key works for YouTube and Gemini refuses it (403, its API
-// not enabled there; Pascal, 2026-11-28): with a Gemini key that works, the step passes, the key is kept for
-// YouTube and her Gemini key is not touched.
-func TestAKeyForYouTubeOnly(t *testing.T) {
-	s, dir, _ := machine(t, strings.Join(Scopes[:5], " "))
-	if err := gOf[s].Choose([]string{"youtube", "gemini"}); err != nil {
-		t.Fatal(err)
-	}
-	r := checkKeys(context.Background(), gOf[s].on(s), ytOnly)
-	if !r.OK || !strings.Contains(r.Detail, "Gemini keeps the key I have") {
-		t.Fatalf("check: %+v", r)
-	}
-	if err := saveKeys(gOf[s].on(s), ytOnly); err != nil {
-		t.Fatal(err)
-	}
-	if b, _ := os.ReadFile(filepath.Join(dir, "youtube.key")); strings.TrimSpace(string(b)) != ytOnly {
-		t.Errorf("youtube.key: %q", b)
-	}
-	if b, _ := os.ReadFile(filepath.Join(dir, "gemini.key")); strings.TrimSpace(string(b)) != goodKey {
-		t.Errorf("her Gemini key replaced: %q", b)
-	}
-	os.WriteFile(filepath.Join(dir, "gemini.key"), []byte("AIza-dead\n"), 0o600) // no Gemini key that works: the step fails
-	if r := checkKeys(context.Background(), gOf[s].on(s), ytOnly); r.OK {
-		t.Errorf("no working Gemini key: %+v", r)
-	}
-}
-
 // TestSignInFinishesWhenGoogleIsReachable: the code came back but Google's token service was not reachable (a
 // phone's app in the background: no network for it); the page says to go back to her, and the code is tried
 // again until the service answers: then signed in, the token kept.
 func TestSignInFinishesWhenGoogleIsReachable(t *testing.T) {
-	s, dir, said := machine(t, strings.Join(Scopes[:5], " "))
-	cl := `{"installed":{"client_id":"id-1.apps","client_secret":"sec-1"}}`
-	os.WriteFile(filepath.Join(dir, "google-oauth-client.json"), []byte(cl), 0o600)
+	s, _, said := machine(t, strings.Join(Scopes[:5], " "))
 	good, _ := url.Parse(s.E.GoogleToken)
 	ln, _ := net.Listen("tcp", "127.0.0.1:0") // a port with nothing on it yet: not reachable
 	addr := ln.Addr().String()

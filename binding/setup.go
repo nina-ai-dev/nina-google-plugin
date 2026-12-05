@@ -14,8 +14,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
@@ -129,16 +127,6 @@ func (s *gs) scopes() []string {
 // needsSignIn: a sign-in for the chosen services, or for the cloud step (her keys made in the person's projects)
 func (s *gs) needsSignIn() bool { return len(s.scopes()) > 0 || s.needsCloud() }
 
-// moreAPIs: the APIs the chosen services need beyond personal mode's (Photos, YouTube, Gemini)
-func (s *gs) moreAPIs() []string {
-	var out []string
-	for _, id := range s.Chosen() {
-		sv, _ := service(id)
-		out = append(out, sv.APIs...)
-	}
-	return out
-}
-
 func (s *gs) servicesView() []map[string]any {
 	var out []map[string]any
 	for _, sv := range Services {
@@ -187,95 +175,7 @@ func parseClient(b []byte) (client, error) {
 	return c, nil
 }
 
-// clients are the OAuth clients' files found (their names: no secret).
-func (s *gs) clients() []string {
-	dir := setup.Expand(s.P.Clients)
-	if dir == "" {
-		return nil
-	}
-	es, _ := os.ReadDir(dir)
-	var out []string
-	for _, e := range es {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
-			continue
-		}
-		if b, err := os.ReadFile(filepath.Join(dir, e.Name())); err == nil {
-			if _, err := parseClient(b); err == nil {
-				out = append(out, e.Name())
-			}
-		}
-	}
-	sort.Strings(out)
-	return out
-}
-
-// theClient: the client chosen or pasted ("file:NAME": one found), else the one kept (s.P.Client)
-func (s *gs) theClient(value string) (client, []byte, error) {
-	var b []byte
-	switch {
-	case strings.HasPrefix(value, "file:"):
-		name := filepath.Base(strings.TrimPrefix(value, "file:"))
-		var err error
-		if b, err = os.ReadFile(filepath.Join(setup.Expand(s.P.Clients), name)); err != nil {
-			return client{}, nil, fmt.Errorf("no client %s", name)
-		}
-	case value != "":
-		b = []byte(value)
-	default:
-		var err error
-		if b, err = os.ReadFile(setup.Expand(s.P.Client)); err != nil {
-			return client{}, nil, errors.New("no OAuth client yet")
-		}
-	}
-	c, err := parseClient(b)
-	return c, b, err
-}
-
 func (s *gs) redirect() string { return fmt.Sprintf("http://localhost:%d/", s.g.SignInPort) }
-
-// checkClient: an OAuth client given (or kept) that can do her sign-in.
-func checkClient(_ context.Context, s *gs, value string) setup.Result {
-	c, _, err := s.theClient(value)
-	if err != nil {
-		if value == "" {
-			if why := s.ninaRefusal(); why != "" { // why this step is here at all
-				return setup.Result{Detail: why + "; no OAuth client of yours kept yet"}
-			}
-			return setup.Result{Detail: "no OAuth client kept yet"}
-		}
-		return setup.Result{Detail: err.Error(), Hint: "That is not the client's file. On the client's page, press Download JSON, open the file, and paste all of it."}
-	}
-	if c.kind != "desktop" { // Google's personal setup makes a Desktop app client; a Web client (an older setup's) is not this step's
-		if value == "" {
-			return setup.Result{Detail: "the client kept is a " + c.kind + " client, not the Desktop app client Google's personal setup makes",
-				Hint: "On Google's personal setup page press Continue, then copy that client's ID and secret here."}
-		}
-		return setup.Result{Detail: "that is a " + c.kind + " client; this step needs the Desktop app client Google's personal setup makes",
-			Hint: "Copy the client ID and secret from Google's personal setup page (Desktop app), not from another client."}
-	}
-	r := setup.Result{OK: true, Detail: "an OAuth client (" + c.kind + " app)", Say: "I found your OAuth client."}
-	if c.kind == "web" {
-		ok := false
-		for _, u := range c.Redirects {
-			ok = ok || strings.TrimRight(u, "/") == strings.TrimRight(s.redirect(), "/")
-		}
-		r.Detail += ", redirect " + s.redirect()
-		if !ok && len(c.Redirects) > 0 {
-			r.Detail += " not among its redirects (as downloaded; add it if Google says redirect_uri_mismatch)"
-			r.Say = "I found your OAuth client. Google will need localhost, port 8765, among its redirects: add it on the client's page, then press Next."
-		}
-	}
-	return r
-}
-
-// saveClient keeps the client pasted or chosen at s.P.Client.
-func saveClient(s *gs, value string) error {
-	_, b, err := s.theClient(value)
-	if err != nil {
-		return err
-	}
-	return setup.WriteFile(s.P.Client, b)
-}
 
 type signin struct {
 	url, redirect, state, verifier string
@@ -435,15 +335,8 @@ func (s *gs) signedInWith(r setup.Result) string {
 
 func (s *gs) exchange(c client, si *signin, q url.Values) setup.Result {
 	if e := q.Get("error"); e != "" {
-		if si.nina { // Nina's own client refused: the person's own client next (PROTOTYPE s-5621d2ba)
-			s.refuseNina(googleRefusal(e))
-			return setup.Result{Detail: googleRefusal(e), Hint: "Google refused my own sign-in. Press Skip: we make a sign-in of yours instead, a few more steps."}
-		}
-		h := "Google stopped the sign-in. Start it again, and allow every box on the consent page."
-		if e == "access_denied" {
-			h = "The sign-in was refused. If Google said the app is not verified, press Advanced, then Go to the app; if the account is not a test user, add it on the Audience page or publish the app."
-		}
-		return setup.Result{Detail: "Google said " + e, Hint: h}
+		// no other way (the maintainer, 2026-12-05): Google's reason said plainly, the sign-in offered again
+		return setup.Result{Detail: googleRefusal(e), Hint: "Google refused: " + googleRefusal(e) + ". Press Sign in again."}
 	}
 	tokenURL := s.E.GoogleToken
 	if c.TokenURI != "" && s.E.GoogleToken == setup.Google().GoogleToken {
@@ -670,20 +563,6 @@ func htmlEscape(s string) string {
 // googleAct: the Google integration's own verbs (setup_services, setup_signout, setup_signin).
 func googleAct(ctx context.Context, s *gs, verb, arg string) (bool, error) {
 	switch verb {
-	case "skip": // Nina's own sign-in skipped: the person's own client's steps instead (the engine moves on)
-		if in, n, ok := s.Current(); ok && in.ID == "google" {
-			switch {
-			case in.Steps[n].ID == "signin" && s.ninaRefusal() == "":
-				if t := s.store().Token(); t == nil || (t.ClientID != s.g.ClientID && t.Source != creds.SourcePlay) { // signed in with it already: on, as signed in
-					s.refuseNina("you skipped Nina's own sign-in")
-				}
-			case in.Steps[n].ID == "cloud" && s.cloudFailed() == "": // the keys made by her skipped: pasted ones instead
-				s.g.cloud.mu.Lock()
-				s.g.cloud.err = "you skipped it"
-				s.g.cloud.mu.Unlock()
-			}
-		}
-		return false, nil
 	case "services": // the Google services she may use ("calendar,tasks,photos")
 		if err := s.Choose(strings.Split(arg, ",")); err != nil {
 			return true, err
@@ -730,8 +609,7 @@ func googleViewOf(s *gs, v map[string]any) {
 	}
 }
 
-// clientsExtra, signinExtra: the client step's files found, the sign-in step's page (under the setup's lock).
-func clientsExtra(s *gs, a map[string]any) { a["clients"] = s.clients() }
+// signinExtra: the sign-in step's page (under the setup's lock).
 
 func signinExtra(s *gs, a map[string]any) {
 	s.g.mu.Lock() // the sign-ins' goroutines set them

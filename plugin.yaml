@@ -90,7 +90,7 @@ provides:                       # Nina's skills it provides (nina-narratives met
 binding: binding/                # its Go part (package binding: it registers google-services; the deployment's binary
                                 #   links it: nina-ha-integration cmd/nina, the tablet's mobile/); google/ Google's APIs,
                                 #   youtube/, cmd/nina-google-auth and cmd/nina-photos (moved from nina-live, 2026-11-28)
-setup: [google, google_project, youtube]   # binding/: services, client, APIs, sign-in, key
+setup: [google]   # binding/: services, her sign-in (Nina's own client), her keys made in the person's projects
 cards: [nina-setup-card, photos]  # the card types, nina-ha-integration ha-ui/www/nina (her presenter)
 config:                         # her Settings' card for this plugin (strings; NINA_PLUGIN_CONFIG)
   - {key: youtube_key, label: "YouTube's API key", kind: secret, help: "Google Cloud, Credentials: an API key restricted to the YouTube Data API v3"}
