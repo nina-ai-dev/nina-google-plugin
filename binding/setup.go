@@ -144,7 +144,7 @@ func (s *gs) servicesView() []map[string]any {
 	for _, sv := range Services {
 		e := map[string]any{"id": sv.ID, "title": sv.Title, "why": sv.Why, "on": s.chose(sv.ID)}
 		if sv.ID == "gemini" && s.noGeminiKey() { // no key of hers yet: wanted (wantGemini), made by her
-			e["on"], e["why"] = true, sv.Why+": she needs it, and I make its key in your own Google projects"
+			e["on"], e["why"] = true, sv.Why+" (she needs it; I make its key in your own Google projects)"
 		}
 		if sv.Off != "" {
 			e["off"] = sv.Off
