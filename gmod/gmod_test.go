@@ -1,0 +1,339 @@
+package gmod
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+// fake is Nina as the module sees her: HTTP for real (to test servers), JSON by path, her MCP client answered by a
+// table of tools, its data folder a map, her clock fixed.
+type fake struct {
+	t     *testing.T
+	files map[string]string
+	tools map[string]func(args map[string]any) (any, error) // "server tool" → its structured result
+	calls []string                                          // "tool args-JSON auth stateless"
+	told  []string
+	logs  []string
+	env   map[string]string
+	now   time.Time
+}
+
+func (f *fake) HTTP(req, out []byte) (int, int, error) {
+	head, body, _ := bytes.Cut(req, []byte("\n\n"))
+	lines := strings.Split(string(head), "\n")
+	method, u, _ := strings.Cut(lines[0], " ")
+	r, _ := http.NewRequest(method, u, bytes.NewReader(body))
+	for _, l := range lines[1:] {
+		k, v, _ := strings.Cut(l, ": ")
+		r.Header.Set(k, v)
+	}
+	resp, err := http.DefaultClient.Do(r)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, copy(out, b), nil
+}
+
+func (f *fake) JSON(doc []byte, path string, out []byte) (int, error) {
+	var v any
+	if err := json.Unmarshal(doc, &v); err != nil {
+		return 0, err
+	}
+	count := strings.HasSuffix(path, "#")
+	path = strings.TrimSuffix(strings.TrimSuffix(path, "#"), ".")
+	if path != "" {
+		for _, seg := range strings.Split(path, ".") {
+			switch x := v.(type) {
+			case map[string]any:
+				var ok bool
+				if v, ok = x[seg]; !ok {
+					return 0, errors.New("missing")
+				}
+			case []any:
+				k, err := strconv.Atoi(seg)
+				if err != nil || k >= len(x) {
+					return 0, errors.New("missing")
+				}
+				v = x[k]
+			default:
+				return 0, errors.New("missing")
+			}
+		}
+	}
+	if count {
+		switch x := v.(type) {
+		case map[string]any:
+			return copy(out, strconv.Itoa(len(x))), nil
+		case []any:
+			return copy(out, strconv.Itoa(len(x))), nil
+		}
+		return 0, errors.New("not an array")
+	}
+	if s, ok := v.(string); ok {
+		return copy(out, s), nil
+	}
+	b, _ := json.Marshal(v)
+	return copy(out, b), nil
+}
+
+func (f *fake) MCP(req, out []byte) (int, error) {
+	head, args, _ := bytes.Cut(req, []byte("\n\n"))
+	lines := strings.Split(string(head), "\n")
+	server, tool, _ := strings.Cut(lines[0], " ")
+	auth, stateless := "", false
+	for _, l := range lines[1:] {
+		if strings.HasPrefix(l, "Authorization: ") {
+			auth = strings.TrimPrefix(l, "Authorization: ")
+		}
+		stateless = stateless || l == "Mcp-Form: stateless"
+	}
+	var a map[string]any
+	if err := json.Unmarshal(args, &a); err != nil {
+		f.t.Errorf("%s: its arguments are not JSON: %s", tool, args)
+	}
+	f.calls = append(f.calls, tool+" "+string(args)+" "+auth+" "+strconv.FormatBool(stateless))
+	h := f.tools[server+" "+tool]
+	if h == nil {
+		return 0, errors.New("no tool " + tool + " at " + server)
+	}
+	v, err := h(a)
+	if err != nil {
+		return 0, err
+	}
+	b, _ := json.Marshal(v)
+	return copy(out, b), nil
+}
+
+func (f *fake) DataGet(name string, out []byte) (int, error) { return copy(out, f.files[name]), nil }
+
+func (f *fake) Relay(from, to, out []byte) (int, int, error) {
+	st, n, err := f.HTTP(from, out)
+	if err != nil || st >= 300 {
+		return 0, 0, errors.New("from: " + strconv.Itoa(st))
+	}
+	body := append([]byte(nil), out[:n]...)
+	return f.HTTP(append(to, body...), out)
+}
+
+func (f *fake) Clock(out []byte) (int, error) {
+	return copy(out, f.now.Format(time.RFC3339)+" Europe/Bucharest"), nil
+}
+func (f *fake) Tell(action string, arg []byte) error {
+	f.told = append(f.told, action+" "+string(arg))
+	return nil
+}
+func (f *fake) Log(line string)       { f.logs = append(f.logs, line) }
+func (f *fake) Env(key string) string { return f.env[key] }
+
+// google: a fake of Google's token endpoint, YouTube and Photos (REST), and what each saw.
+func google(t *testing.T) (*httptest.Server, *[]string) {
+	var seen []string
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		seen = append(seen, r.Method+" "+r.URL.Path+"?"+r.URL.RawQuery+" "+r.Header.Get("Authorization")+" "+string(b))
+		switch r.URL.Path {
+		case "/token":
+			if !strings.Contains(string(b), "refresh_token=rt%2F1") || !strings.Contains(string(b), "client_id=cid") {
+				http.Error(w, `{"error":"invalid_grant","error_description":"bad"}`, 400)
+				return
+			}
+			w.Write([]byte(`{"access_token":"at1","expires_in":3599}`))
+		case "/yt/search":
+			if r.URL.Query().Get("type") == "playlist" {
+				w.Write([]byte(`{"items":[{"id":{"playlistId":"PLx"},"snippet":{"title":"Rain sounds"}}]}`))
+				return
+			}
+			w.Write([]byte(`{"items":[{"id":{"videoId":"v1"},"snippet":{"title":"Cats \"live\"","channelTitle":"Ch"}},{"id":{"channelId":"c"}}]}`))
+		case "/picker/sessions":
+			w.Write([]byte(`{"id":"ps1","pickerUri":"https://photos.google.com/picker/ps1","mediaItemsSet":false,"expireTime":"2026-12-05T17:00:00Z"}`))
+		case "/picker/sessions/ps1":
+			if r.Method == "DELETE" {
+				w.Write([]byte(`{}`))
+				return
+			}
+			w.Write([]byte(`{"id":"ps1","pickerUri":"https://photos.google.com/picker/ps1","mediaItemsSet":true,"expireTime":"2026-12-05T17:00:00Z"}`))
+		case "/picker/mediaItems":
+			w.Write([]byte(`{"mediaItems":[{"id":"m1","type":"PHOTO","mediaFile":{"baseUrl":"` + "http://" + r.Host + `/base/m1","mimeType":"image/jpeg","filename":"sea.jpg"}},
+				{"id":"m2","type":"VIDEO","mediaFile":{"baseUrl":"x","mimeType":"video/mp4","filename":"v.mp4"}}]}`))
+		case "/base/m1=d":
+			w.Write([]byte("JPEG"))
+		case "/photos/albums":
+			if r.Method == "POST" {
+				w.Write([]byte(`{"id":"al2"}`))
+				return
+			}
+			w.Write([]byte(`{"albums":[{"id":"al1","title":"Holidays"}]}`))
+		case "/photos/uploads":
+			w.Write([]byte("up-" + r.Header.Get("X-Goog-Upload-File-Name") + "-" + string(b)))
+		case "/photos/mediaItems:batchCreate":
+			w.Write([]byte(`{"newMediaItemResults":[{}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(s.Close)
+	return s, &seen
+}
+
+func setup(t *testing.T) (*G, *fake, *[]string) {
+	srv, seen := google(t)
+	f := &fake{t: t, files: map[string]string{tokenFile: `{"client_id":"cid","client_secret":"cs","refresh_token":"rt/1"}`},
+		env: map[string]string{"NINA_PLUGIN_CONFIG": `{"youtube_key":"yk","playlists":"Morning=PLm, jazz = PLj","list":"Groceries"}`},
+		now: time.Date(2026, 12, 5, 16, 30, 0, 0, time.FixedZone("", 2*3600)), tools: map[string]func(map[string]any) (any, error){}}
+	g := New(f)
+	g.TokenURL, g.YouTubeURL, g.PhotosURL, g.PickerURL = srv.URL+"/token", srv.URL+"/yt", srv.URL+"/photos", srv.URL+"/picker"
+	lists := func(map[string]any) (any, error) {
+		return map[string]any{"taskLists": []any{map[string]any{"id": "L1", "title": "My Tasks"}, map[string]any{"id": "L2", "title": "Groceries"}}}, nil
+	}
+	f.tools[TasksURL+" list_task_lists"] = lists
+	f.tools[TasksURL+" list_tasks"] = func(a map[string]any) (any, error) {
+		if a["filter"].(map[string]any)["taskListId"] != "L2" && a["filter"].(map[string]any)["taskListId"] != "~default" {
+			return map[string]any{"tasks": []any{}}, nil
+		}
+		return map[string]any{"tasks": []any{map[string]any{"id": "t1", "title": "milk", "deadlineDate": "2026-12-06"},
+			map[string]any{"id": "t2", "title": "bread", "scheduledDate": "2026-12-07"}}}, nil
+	}
+	ok := func(map[string]any) (any, error) { return map[string]any{"id": "x"}, nil }
+	f.tools[TasksURL+" create_task"], f.tools[TasksURL+" complete_task"] = ok, ok
+	f.tools[CalendarURL+" create_event"] = ok
+	f.tools[CalendarURL+" list_events"] = func(a map[string]any) (any, error) {
+		return map[string]any{"events": []any{
+			map[string]any{"summary": "Dentist", "location": "Str. Mare 1", "start": map[string]any{"dateTime": "2026-12-07T08:00:00Z"}},
+			map[string]any{"summary": "Holiday", "start": map[string]any{"date": "2026-12-08"}}}}, nil
+	}
+	f.tools[GmailURL+" search_threads"] = func(a map[string]any) (any, error) {
+		if a["query"] == "withheld" {
+			return map[string]any{"resultCountEstimate": "40", "omittedContent": map[string]any{"omittedReasonCounts": []any{
+				map[string]any{"reason": "UNTRUSTED_CONTENT", "omittedCount": 3}}}}, nil
+		}
+		return map[string]any{"resultCountEstimate": "12", "threads": []any{map[string]any{"id": "th1", "messages": []any{
+			map[string]any{"id": "m0", "threadId": "th1", "subject": "old"},
+			map[string]any{"id": "m1", "threadId": "th1", "sender": "Ana <ana@example.org>", "subject": "Lunch?", "date": "Sat", "snippet": "tomorrow",
+				"labelIds": []any{"INBOX", "UNREAD"}, "addressDisplayNames": []any{map[string]any{"address": "ana@example.org", "displayName": "Ana"}}}}}}}, nil
+	}
+	f.tools[GmailURL+" get_thread"] = func(a map[string]any) (any, error) {
+		return map[string]any{"messages": []any{map[string]any{"id": "m1", "sender": "Ana", "toRecipients": []any{"me@example.org"}, "subject": "Lunch?", "date": "Sat", "plaintextBody": "At noon?"}}}, nil
+	}
+	f.tools[GmailURL+" create_draft"] = ok
+	f.tools[SearchURL+" search_corpus"] = func(a map[string]any) (any, error) {
+		return map[string]any{"items": []any{
+			map[string]any{"driveResult": map[string]any{"title": "Budget", "contentSnippet": "2027", "viewUrl": "https://docs/x", "itemId": "d1"}},
+			map[string]any{"gmailResult": map[string]any{"thread": map[string]any{"threadId": "th9", "messages": []any{map[string]any{"subject": "Re: budget", "sender": "Bo"}}}}}}}, nil
+	}
+	return g, f, seen
+}
+
+// Its tools answer as its process did, through Nina's facilities: the person's token fetched once and used on every
+// server, Gmail in the stateless form, her local time with her zone's name, her agenda's and screen's JSON shapes.
+// CONTROLS: a task not on the list is not removed; mail Gmail withheld is said, not "no mail"; a sign-in missing is
+// said; a tool it has not is a failure.
+func TestItsToolsAnswerAsTheProcessDid(t *testing.T) {
+	g, f, seen := setup(t)
+	for _, c := range []struct{ name, args, want string }{
+		{"google_calendar_events", `{"days":3}`, "Mon 10:00 Dentist (Str. Mare 1)\nTue (all day) Holiday"},
+		{"google_calendar_add", `{"summary":"Tea","start":"2026-12-06 17:00","end":"2026-12-06 18:00"}`, "added: Tea, 2026-12-06 17:00"},
+		{"google_tasks", `{}`, "milk (due 2026-12-06)\nbread (due 2026-12-07)"},
+		{"google_task_lists", `{}`, "My Tasks\nGroceries"},
+		{"google_task_add", `{"title":"eggs","due":"2026-12-09"}`, "added: eggs"},
+		{"google_task_remove", `{"title":"milk"}`, "removed: milk"},
+		{"google_task_remove", `{"title":"caviar"}`, `error: google_task_remove: no "caviar" on it`},
+		{"google_search", `{"query":"budget"}`, "file: Budget\n  2027\n  https://docs/x\nmail: Re: budget · Bo\n  thread th9"},
+		{"nina_mail_search", `{"query":"is:unread"}`, "1 found (about 12 match)\n[unread] Ana · Lunch? · Sat\n  tomorrow\n  thread th1, message m1"},
+		{"nina_mail_search", `{"query":"withheld"}`, "error: nina_mail_search: mail withheld: Gmail withheld the 3 threads"},
+		{"nina_mail_read", `{"thread":"th1"}`, "From Ana to me@example.org, Sat (message m1)\nSubject: Lunch?\nAt noon?"},
+		{"nina_mail_draft", `{"reply_to":"m1","body":"Yes"}`, "drafted in Gmail (not sent: the person sends it from Gmail's Drafts)"},
+		{"nina_mail_draft", `{"body":"Yes"}`, "error: nina_mail_draft: to: who it is for"},
+		{"nina_agenda_names", `{}`, `{"Lists":[{"ID":"L1","Name":"My Tasks"},{"ID":"L2","Name":"Groceries"}],"Calendars":[{"ID":"primary","Name":"Google Calendar"}]}`},
+		{"nina_agenda_items", `{"id":"L2"}`, `{"Items":["milk","bread"]}`},
+		{"nina_agenda_items", `{"id":"L1"}`, `{"Items":[]}`},
+		{"nina_agenda_events", `{"id":"primary","days":2}`, `{"Events":["Mon 10:00 Dentist (Str. Mare 1)","Tue (all day) Holiday"]}`},
+		{"nina_agenda_event", `{"id":"primary","summary":"Tea","start":"2026-12-06 17:00:00","end":"2026-12-06 18:00:00"}`, `{}`},
+		{"nina_videos_search", `{"words":"cats","n":3}`, `{"videos":[{"id":"v1","title":"Cats \"live\"","channel":"Ch"}]}`},
+		{"nina_videos_playlist", `{"name":"morning music"}`, `{"id":"PLm","title":"morning music"}`},
+		{"nina_videos_playlist", `{"name":"rain"}`, `{"id":"PLx","title":"Rain sounds"}`},
+		{"nina_photos_new", `{}`, `{"ID":"ps1","URI":"https://photos.google.com/picker/ps1","Done":false,"Expires":"2026-12-05T17:00:00Z"}`},
+		{"nina_photos_picking", `{"id":"ps1"}`, `"Done":true`},
+		{"nina_photos_copy", `{"id":"ps1","album":"Nina"}`, `{"copied":1}`},
+		{"nope", `{}`, "error: nope: no tool nope"},
+	} {
+		got, err := g.Tool(c.name, []byte(c.args))
+		if err != nil {
+			got = "error: " + err.Error()
+		}
+		if !strings.HasPrefix(got, c.want) && !(strings.HasPrefix(c.want, `"`) && strings.Contains(got, c.want)) {
+			t.Errorf("%s %s:\n got %q\nwant %q", c.name, c.args, got, c.want)
+		}
+	}
+	calls := strings.Join(f.calls, "\n")
+	for _, want := range []string{
+		`list_events {"startTime":"2026-12-05T16:30:00","endTime":"2026-12-08T16:30:00","orderBy":"startTime","pageSize":50,"timeZone":"Europe/Bucharest"} Bearer at1 false`,
+		`create_event {"summary":"Tea","startTime":"2026-12-06T17:00:00","endTime":"2026-12-06T18:00:00","notificationLevel":"NONE","timeZone":"Europe/Bucharest"}`,
+		`list_tasks {"filter":{"taskListId":"L2","state":"UNCOMPLETED"},"pageSize":100}`, // its settings' list, by title
+		`create_task {"title":"eggs","taskListId":"L2","deadlineDate":"2026-12-09","timeZone":"Europe/Bucharest"}`,
+		`complete_task {"taskId":"t1"}`,
+		`search_threads {"pageSize":10,"query":"is:unread"} Bearer at1 true`,
+		`create_draft {"body":"Yes","replyToMessageId":"m1"} Bearer at1 true`,
+	} {
+		if !strings.Contains(calls, want) {
+			t.Errorf("no call %s in:\n%s", want, calls)
+		}
+	}
+	all := strings.Join(*seen, "\n")
+	if strings.Count(all, "POST /token") != 1 {
+		t.Errorf("the token fetched more than once:\n%s", all)
+	}
+	for _, want := range []string{"&key=yk", "GET /base/m1=d? Bearer at1", "POST /photos/uploads? Bearer at1 JPEG",
+		`POST /photos/albums? Bearer at1 {"album":{"title":"Nina"}}`, `{"albumId":"al2","newMediaItems":[{"simpleMediaItem":{"uploadToken":"up-sea.jpg-JPEG","fileName":"sea.jpg"}}]}`,
+		"DELETE /picker/sessions/ps1"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("Google saw no %s:\n%s", want, all)
+		}
+	}
+
+	g2 := New(&fake{t: t, files: map[string]string{}, env: map[string]string{}})
+	if _, err := g2.Tool("google_tasks", []byte(`{}`)); err == nil || !strings.Contains(err.Error(), "no Google sign-in yet") {
+		t.Errorf("CONTROL: no sign-in: %v", err)
+	}
+}
+
+// Her world is told the next two days, the open tasks and the unread mail every period, the first a few seconds
+// after it starts. CONTROL: with no sign-in, only that is said.
+func TestHerWorldIsToldWhatIsComing(t *testing.T) {
+	g, f, _ := setup(t)
+	g.Start()
+	t0 := time.Now()
+	g.Tick(t0)
+	if len(f.told) != 0 {
+		t.Fatal("told before its first moment")
+	}
+	g.Tick(t0.Add(6 * time.Second))
+	got := strings.Join(f.told, "\n")
+	for _, want := range []string{
+		`observe {"key":"google","line":"google: signed in (Calendar and Tasks)"}`,
+		`observe {"key":"google_calendar","line":"calendar, the next two days: Mon 10:00 Dentist (Str. Mare 1); Tue (all day) Holiday"}`,
+		`observe {"key":"google_tasks","line":"tasks open (2): milk (due 2026-12-06); bread (due 2026-12-07)"}`,
+		`observe {"key":"google_mail","line":"mail: 12 unread in the inbox; the newest: Ana: Lunch?"}`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("not told %s:\n%s", want, got)
+		}
+	}
+	g.Tick(t0.Add(time.Minute))
+	if len(f.told) != 4 {
+		t.Errorf("told again before its period: %d", len(f.told))
+	}
+	g2 := New(&fake{t: t, files: map[string]string{}, env: map[string]string{}})
+	if l := g2.Lines(); len(l) != 1 || !strings.Contains(l[0][1], "no Google sign-in yet") {
+		t.Errorf("CONTROL: %v", l)
+	}
+}

@@ -16,6 +16,14 @@ own, and it runs in the person's own project (Google's personal mode). The archi
     and the Picker, YouTube.
 
   `google/` holds Google's APIs; `youtube/`, `cmd/nina-google-auth` and `cmd/nina-photos` are here too.
+- `gmod/` is the plugin as Nina loads it: a WASM module in her own process, on her contract (nina-live
+  `wasmplug/ABI.md`), built from `cmd/nina-google-module` with TinyGo (`nina-google.wasm`, about 250 KB; the
+  release workflow builds it). Its tools are the ones the old process had (`cmd/nina-google`, kept as source), with
+  the same answers: her tasks' `google_*` tools, and her own `nina_agenda_*`, `nina_mail_*`, `nina_videos_*` and
+  `nina_photos_*` (the skills it provides). Nina carries its frameworks: Google's MCP servers through her MCP client
+  (the `mcp` facility; Gmail in the stateless form), its sign-in file (`google-token.json`, `data_get`), a picked photo
+  relayed into her album without passing through the module (`http_relay`), her local time and zone (`clock`). Every
+  five minutes it tells her world the next two days, the open tasks and the unread mail.
 - `domains/images.golden` holds its image, built in its composition with the pinned metisc.
 - CI: `certify.yml` checks the image, then the catalog's whole certification with this version of the plugin in
   it; `go.yml` runs the binding's tests.

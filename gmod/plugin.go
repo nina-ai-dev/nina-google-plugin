@@ -1,0 +1,397 @@
+package gmod
+
+import (
+	"errors"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// G is the plugin's state.
+type G struct {
+	H Host
+	// the endpoints (tests: a fake's)
+	TokenURL, CalendarURL, TasksURL, GmailURL, SearchURL, YouTubeURL, PhotosURL, PickerURL string
+	Calendar, List                                                                         string            // what her tools read and write (its settings)
+	YouTubeKey                                                                             string            // its settings' youtube_key, else youtube.key in its data folder
+	Playlists                                                                              map[string]string // her own: name → id
+	Every                                                                                  time.Duration     // her world's lines, this often (5 min)
+
+	access   string
+	until    time.Time
+	lists    []List
+	listAt   time.Time
+	nextPush time.Time
+}
+
+// New is the plugin on Google's own endpoints, its settings read (NINA_PLUGIN_CONFIG: youtube_key, playlists,
+// calendar, list).
+func New(h Host) *G {
+	g := &G{H: h, TokenURL: "https://oauth2.googleapis.com/token", CalendarURL: CalendarURL, TasksURL: TasksURL, GmailURL: GmailURL,
+		SearchURL: SearchURL, YouTubeURL: "https://www.googleapis.com/youtube/v3", PhotosURL: "https://photoslibrary.googleapis.com/v1",
+		PickerURL: "https://photospicker.googleapis.com/v1", Calendar: "primary", List: "@default", Every: 5 * time.Minute,
+		Playlists: map[string]string{}}
+	if c := h.Env("NINA_PLUGIN_CONFIG"); c != "" && c != "null" {
+		d := doc{h, []byte(c)}
+		if v := strings.TrimSpace(d.s("calendar")); v != "" {
+			g.Calendar = v
+		}
+		if v := strings.TrimSpace(d.s("list")); v != "" {
+			g.List = v
+		}
+		g.YouTubeKey = strings.TrimSpace(d.s("youtube_key"))
+		for _, x := range strings.Split(d.s("playlists"), ",") {
+			if n, id, ok := strings.Cut(x, "="); ok && strings.TrimSpace(n) != "" && strings.TrimSpace(id) != "" {
+				g.Playlists[strings.TrimSpace(n)] = strings.TrimSpace(id)
+			}
+		}
+	}
+	if g.YouTubeKey == "" {
+		if n, err := h.DataGet("youtube.key", valBuf[:]); err == nil && n > 0 {
+			g.YouTubeKey = strings.TrimSpace(string(valBuf[:n]))
+		}
+	}
+	return g
+}
+
+// Start: loaded. Its first lines to her world a few seconds after.
+func (g *G) Start() error {
+	if g.YouTubeKey == "" {
+		g.H.Log("no YouTube key (its settings' youtube_key, or youtube.key in its data folder): no videos on her screen")
+	}
+	if _, err := g.token(); err != nil {
+		g.H.Log(err.Error())
+	}
+	g.nextPush = time.Now().Add(5 * time.Second)
+	return nil
+}
+
+// Tick: each second; her world's lines when it is time.
+func (g *G) Tick(now time.Time) {
+	if g.nextPush.IsZero() || now.Before(g.nextPush) {
+		return
+	}
+	g.nextPush = now.Add(g.Every)
+	g.Push()
+}
+
+// ---- her world's lines: the next events, the open tasks, the unread mail
+
+// Lines are what she is told now: key → line, in order.
+func (g *G) Lines() [][2]string {
+	if _, err := g.token(); err != nil {
+		return [][2]string{{"google", "google: " + err.Error()}}
+	}
+	out := [][2]string{{"google", "google: signed in (Calendar and Tasks)"}}
+	if ev, err := g.Events(g.Calendar, 48*time.Hour, 8); err != nil {
+		out = append(out, [2]string{"google_calendar", "calendar: not read (" + err.Error() + ")"})
+	} else if len(ev) == 0 {
+		out = append(out, [2]string{"google_calendar", "calendar: nothing in the next two days"})
+	} else {
+		out = append(out, [2]string{"google_calendar", "calendar, the next two days: " + strings.Join(ev, "; ")})
+	}
+	if ts, err := g.Tasks(g.List); err != nil {
+		out = append(out, [2]string{"google_tasks", "tasks: not read (" + err.Error() + ")"})
+	} else if len(ts) == 0 {
+		out = append(out, [2]string{"google_tasks", "tasks: none open"})
+	} else {
+		var names []string
+		for k, t := range ts {
+			if k == 12 {
+				names = append(names, "and "+strconv.Itoa(len(ts)-12)+" more")
+				break
+			}
+			n := t.Title
+			if t.Due != "" {
+				n += " (due " + t.Due + ")"
+			}
+			names = append(names, n)
+		}
+		out = append(out, [2]string{"google_tasks", "tasks open (" + strconv.Itoa(len(ts)) + "): " + strings.Join(names, "; ")})
+	}
+	ms, est, err := g.SearchMail("is:unread in:inbox", 5)
+	switch {
+	case err != nil && strings.Contains(err.Error(), "insufficient authentication scopes"):
+		out = append(out, [2]string{"google_mail", "mail: Gmail not in her Google sign-in yet"})
+	case err != nil:
+		out = append(out, [2]string{"google_mail", "mail: not read (" + err.Error() + ")"})
+	case len(ms) == 0:
+		out = append(out, [2]string{"google_mail", "mail: nothing unread in the inbox"})
+	default:
+		var l []string
+		for _, x := range ms {
+			l = append(l, x.From+": "+x.Subject)
+		}
+		out = append(out, [2]string{"google_mail", "mail: " + strconv.Itoa(est) + " unread in the inbox; the newest: " + strings.Join(l, "; ")})
+	}
+	return out
+}
+
+// Push tells her world the lines.
+func (g *G) Push() {
+	for _, l := range g.Lines() {
+		if err := g.H.Tell("observe", obj("key", l[0], "line", l[1])); err != nil {
+			g.H.Log("her world: " + err.Error())
+			return
+		}
+	}
+}
+
+// ---- its tools: her tasks' (google_*) and hers (nina_*: her agenda, mail, screen and albums), as its process had
+
+func or(v, d string) string {
+	if v == "" {
+		return d
+	}
+	return v
+}
+
+// Tool is one of its tools: its answer, or its failure in words.
+func (g *G) Tool(name string, args []byte) (string, error) {
+	a := doc{g.H, args}
+	arg := func(k string) string { return strings.TrimSpace(a.s(k)) }
+	num := func(k string, d int) int {
+		if v, err := strconv.Atoi(strings.SplitN(arg(k), ".", 2)[0]); err == nil {
+			return v
+		}
+		return d
+	}
+	text, err := g.tool(name, arg, num)
+	if err != nil {
+		g.H.Log(name + ": " + err.Error())
+		return "", errors.New(name + ": " + err.Error())
+	}
+	return text, nil
+}
+
+func (g *G) tool(name string, arg func(string) string, num func(string, int) int) (string, error) {
+	switch name {
+	case "google_calendar_events":
+		days := max(1, min(num("days", 7), 60))
+		ev, err := g.Events(or(arg("calendar"), g.Calendar), time.Duration(days)*24*time.Hour, 50)
+		if err != nil || len(ev) == 0 {
+			return "no events in the next " + strconv.Itoa(days) + " days", err
+		}
+		return strings.Join(ev, "\n"), nil
+	case "google_calendar_add":
+		st, en, err := g.localTimes(arg("start"), arg("end"))
+		if err != nil {
+			return "", err
+		}
+		if err := g.CreateEvent(or(arg("calendar"), g.Calendar), arg("summary"), st, en, arg("note")); err != nil {
+			return "", err
+		}
+		return "added: " + arg("summary") + ", " + arg("start"), nil
+	case "google_tasks":
+		ts, err := g.Tasks(or(arg("list"), g.List))
+		if err != nil || len(ts) == 0 {
+			return "no open tasks", err
+		}
+		var out []string
+		for _, t := range ts {
+			l := t.Title
+			if t.Due != "" {
+				l += " (due " + t.Due + ")"
+			}
+			out = append(out, l)
+		}
+		return strings.Join(out, "\n"), nil
+	case "google_task_lists":
+		ls, err := g.TaskLists()
+		var out []string
+		for _, l := range ls {
+			out = append(out, l.Title)
+		}
+		return strings.Join(out, "\n"), err
+	case "google_task_add":
+		if err := g.AddItem(or(arg("list"), g.List), arg("title"), arg("due"), arg("note")); err != nil {
+			return "", err
+		}
+		return "added: " + arg("title"), nil
+	case "google_task_remove":
+		if err := g.RemoveItem(or(arg("list"), g.List), arg("title")); err != nil {
+			return "", err
+		}
+		return "removed: " + arg("title"), nil
+	case "google_search":
+		fs, err := g.Search(arg("query"))
+		if err != nil || len(fs) == 0 {
+			return "nothing found", err
+		}
+		var out []string
+		for k, f := range fs {
+			if k == 15 {
+				out = append(out, "and "+strconv.Itoa(len(fs)-15)+" more")
+				break
+			}
+			l := f.Kind + ": " + f.Title
+			if f.Who != "" {
+				l += " · " + f.Who
+			}
+			if f.When != "" {
+				l += " · " + f.When
+			}
+			sn := f.Snippet
+			if len(sn) > 300 {
+				sn = sn[:300] + "…"
+			}
+			if sn != "" {
+				l += "\n  " + sn
+			}
+			if f.Kind == "mail" && f.ID != "" {
+				l += "\n  thread " + f.ID
+			}
+			if f.URL != "" {
+				l += "\n  " + f.URL
+			}
+			out = append(out, l)
+		}
+		return strings.Join(out, "\n"), nil
+	case "nina_mail_search":
+		ms, est, err := g.SearchMail(or(arg("query"), "in:inbox"), max(1, min(num("n", 10), 25)))
+		if err != nil || len(ms) == 0 {
+			return "no mail found", err
+		}
+		out := []string{strconv.Itoa(len(ms)) + " found (about " + strconv.Itoa(est) + " match)"}
+		for _, x := range ms {
+			l := x.From + " · " + x.Subject + " · " + x.Date
+			if x.Unread {
+				l = "[unread] " + l
+			}
+			out = append(out, l+"\n  "+x.Snippet+"\n  thread "+x.ThreadID+", message "+x.ID)
+		}
+		return strings.Join(out, "\n"), nil
+	case "nina_mail_read":
+		ms, err := g.Thread(arg("thread"))
+		if err != nil {
+			return "", err
+		}
+		var out []string
+		for _, x := range ms {
+			b := x.Body
+			if len(b) > 4000 {
+				b = b[:4000] + " …(cut)"
+			}
+			out = append(out, "From "+x.From+" to "+x.To+", "+x.Date+" (message "+x.ID+")\nSubject: "+x.Subject+"\n"+b)
+		}
+		return strings.Join(out, "\n\n---\n\n"), nil
+	case "nina_mail_draft":
+		var to []string
+		for _, x := range strings.Split(arg("to"), ",") {
+			if x = strings.TrimSpace(x); x != "" {
+				to = append(to, x)
+			}
+		}
+		if len(to) == 0 && arg("reply_to") == "" {
+			return "", errors.New("to: who it is for, or reply_to: the message it answers")
+		}
+		if _, err := g.Draft(to, arg("subject"), arg("body"), arg("reply_to")); err != nil {
+			return "", err
+		}
+		return "drafted in Gmail (not sent: the person sends it from Gmail's Drafts)", nil
+
+	// her agenda (nina-live app/skills.go reads these shapes)
+	case "nina_agenda_names":
+		ls, err := g.TaskLists()
+		if err != nil {
+			return "", err
+		}
+		b := []byte(`{"Lists":[`)
+		for k, l := range ls {
+			if k > 0 {
+				b = append(b, ',')
+			}
+			b = append(b, obj("ID", l.ID, "Name", l.Title)...)
+		}
+		b = append(b, `],"Calendars":[`...)
+		b = append(b, obj("ID", or(g.Calendar, "primary"), "Name", "Google Calendar")...)
+		return string(append(b, "]}"...)), nil
+	case "nina_agenda_items":
+		ts, err := g.Tasks(arg("id"))
+		if err != nil {
+			return "", err
+		}
+		items := []string{}
+		for _, t := range ts {
+			items = append(items, t.Title)
+		}
+		return `{"Items":` + strs(items) + `}`, nil
+	case "nina_agenda_events":
+		ev, err := g.Events(arg("id"), time.Duration(max(1, min(num("days", 7), 60)))*24*time.Hour, max(1, min(num("n", 20), 50)))
+		if err != nil {
+			return "", err
+		}
+		return `{"Events":` + strs(ev) + `}`, nil
+	case "nina_agenda_add":
+		return "{}", g.AddItem(arg("id"), arg("summary"), arg("due"), arg("note"))
+	case "nina_agenda_remove":
+		return "{}", g.RemoveItem(arg("id"), arg("item"))
+	case "nina_agenda_event":
+		return "{}", g.CreateEvent(arg("id"), arg("summary"), arg("start"), arg("end"), arg("note"))
+
+	// her screen and albums (nina-live app/procmedia.go reads these shapes)
+	case "nina_videos_search":
+		vs, err := g.SearchVideos(arg("words"), max(1, min(num("n", 10), 25)))
+		if err != nil {
+			return "", err
+		}
+		b := []byte(`{"videos":[`)
+		for k, v := range vs {
+			if k > 0 {
+				b = append(b, ',')
+			}
+			b = append(b, obj("id", v.ID, "title", v.Title, "channel", v.Channel)...)
+		}
+		return string(append(b, "]}"...)), nil
+	case "nina_videos_playlist":
+		id, title, err := g.Playlist(arg("name"))
+		if err != nil {
+			return "", err
+		}
+		return string(obj("id", id, "title", title)), nil
+	case "nina_photos_new", "nina_photos_picking":
+		var s Session
+		var err error
+		if name == "nina_photos_new" {
+			s, err = g.NewPicking()
+		} else {
+			s, err = g.Picking(arg("id"))
+		}
+		if err != nil {
+			return "", err
+		}
+		return string(obj("ID", s.ID, "URI", s.URI, "Done=", strconv.FormatBool(s.Done), "Expires", s.Expires.UTC().Format(time.RFC3339))), nil
+	case "nina_photos_copy":
+		n, err := g.CopyPicked(arg("id"), arg("album"))
+		if err != nil {
+			return "", err
+		}
+		return `{"copied":` + strconv.Itoa(n) + `}`, nil
+	}
+	return "", errors.New("no tool " + name)
+}
+
+// localTimes: "YYYY-MM-DD HH:MM" (or with seconds, or a T) to the agenda's "2006-01-02 15:04:05"; the end after the start.
+func (g *G) localTimes(start, end string) (string, string, error) {
+	parse := func(v string) (time.Time, error) {
+		for _, f := range []string{"2006-01-02 15:04", "2006-01-02 15:04:05", "2006-01-02T15:04", "2006-01-02T15:04:05"} {
+			if t, err := time.Parse(f, v); err == nil {
+				return t, nil
+			}
+		}
+		return time.Time{}, errors.New(strconv.Quote(v) + ": YYYY-MM-DD HH:MM")
+	}
+	s, err := parse(start)
+	if err != nil {
+		return "", "", err
+	}
+	e, err := parse(end)
+	if err != nil {
+		return "", "", err
+	}
+	if !e.After(s) {
+		return "", "", errors.New("the end is not after the start")
+	}
+	const f = "2006-01-02 15:04:05"
+	return s.Format(f), e.Format(f), nil
+}

@@ -1,0 +1,327 @@
+package gmod
+
+import (
+	"errors"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Google's MCP servers (package workspace's: the full toolsets; Gmail speaks the stateless form).
+const (
+	CalendarURL = "https://calendarmcp.googleapis.com/mcp/v1"
+	TasksURL    = "https://tasksmcp.googleapis.com/mcp/v1"
+	GmailURL    = "https://gmailmcp.googleapis.com/mcp/v1"
+	SearchURL   = "https://workspacemcp.googleapis.com/mcp/v1"
+)
+
+// ErrWithheld: Gmail's MCP found mail but gave none of it.
+var ErrWithheld = errors.New("mail withheld")
+
+// call: one of Google's tools through her MCP client, with the person's token; its result.
+func (g *G) call(server, tool string, args []byte) (doc, error) {
+	tok, err := g.token()
+	if err != nil {
+		return doc{}, err
+	}
+	req := []byte(server + " " + tool + "\nAuthorization: Bearer " + tok)
+	if server == g.GmailURL {
+		req = append(req, "\nMcp-Form: stateless"...)
+	}
+	if len(args) == 0 {
+		args = []byte("{}")
+	}
+	req = append(append(req, '\n', '\n'), args...)
+	n, err := g.H.MCP(req, ansBuf[:])
+	if err != nil {
+		return doc{}, errors.New("google " + tool + ": " + err.Error())
+	}
+	return doc{g.H, append([]byte(nil), ansBuf[:n]...)}, nil
+}
+
+// ---- Calendar
+
+const local = "2006-01-02T15:04:05" // Google's rule: local time, no offset, no Z
+
+// Events: a calendar's events from now on, within the window, in words ("Mon 10:00 Dentist").
+func (g *G) Events(id string, window time.Duration, n int) ([]string, error) {
+	now, zone := g.clock()
+	cal := ""
+	if id != "" && id != "primary" {
+		cal = id
+	}
+	r, err := g.call(g.CalendarURL, "list_events", obj("startTime", now.Format(local), "endTime", now.Add(window).Format(local),
+		"orderBy", "startTime", "pageSize=", strconv.Itoa(n), "timeZone", zone, "calendarId", cal))
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for k := 0; k < r.n("events") && k < n; k++ {
+		e := i("events", k)
+		at := r.s(e + ".start.date")
+		if t, err := time.Parse(time.RFC3339, r.s(e+".start.dateTime")); err == nil {
+			at = t.In(now.Location()).Format("Mon 15:04")
+		} else if t, err := time.Parse("2006-01-02", at); err == nil {
+			at = t.Format("Mon") + " (all day)"
+		}
+		s := at + " " + r.s(e+".summary")
+		if l := r.s(e + ".location"); l != "" {
+			s += " (" + l + ")"
+		}
+		out = append(out, s)
+	}
+	return out, nil
+}
+
+// CreateEvent: an event in a calendar (start and end local "2006-01-02 15:04:05").
+func (g *G) CreateEvent(id, summary, start, end, note string) error {
+	const in = "2006-01-02 15:04:05"
+	s, err := time.Parse(in, start)
+	if err != nil {
+		return errors.New(strconv.Quote(start) + ": YYYY-MM-DD HH:MM:SS")
+	}
+	e, err := time.Parse(in, end)
+	if err != nil {
+		return errors.New(strconv.Quote(end) + ": YYYY-MM-DD HH:MM:SS")
+	}
+	_, zone := g.clock()
+	cal := ""
+	if id != "" && id != "primary" {
+		cal = id
+	}
+	_, err = g.call(g.CalendarURL, "create_event", obj("summary", summary, "startTime", s.Format(local), "endTime", e.Format(local),
+		"notificationLevel", "NONE", "timeZone", zone, "description", note, "calendarId", cal))
+	return err
+}
+
+// ---- Tasks
+
+// List is a task list.
+type List struct{ ID, Title string }
+
+// Task is an open task: its title and due day (its deadline, else the day it is scheduled for).
+type Task struct{ ID, Title, Due string }
+
+// TaskLists are the person's task lists (kept a minute).
+func (g *G) TaskLists() ([]List, error) {
+	if g.lists != nil && time.Since(g.listAt) < time.Minute {
+		return g.lists, nil
+	}
+	r, err := g.call(g.TasksURL, "list_task_lists", nil)
+	if err != nil {
+		return nil, err
+	}
+	out := []List{}
+	for k := 0; k < r.n("taskLists"); k++ {
+		out = append(out, List{r.s(i("taskLists", k) + ".id"), r.s(i("taskLists", k) + ".title")})
+	}
+	g.lists, g.listAt = out, time.Now()
+	return out, nil
+}
+
+// listID: a list by its id or title; "@default" or "" the person's default list (Google's "~default").
+func (g *G) listID(id string) (string, error) {
+	if id == "" || id == "@default" || id == "~default" {
+		return "~default", nil
+	}
+	ls, err := g.TaskLists()
+	if err != nil {
+		return "", err
+	}
+	for _, l := range ls {
+		if l.ID == id {
+			return id, nil
+		}
+	}
+	for _, l := range ls {
+		if strings.EqualFold(l.Title, id) {
+			return l.ID, nil
+		}
+	}
+	return "", errors.New("no task list " + strconv.Quote(id))
+}
+
+// Tasks: a list's open tasks.
+func (g *G) Tasks(id string) ([]Task, error) {
+	list, err := g.listID(id)
+	if err != nil {
+		return nil, err
+	}
+	r, err := g.call(g.TasksURL, "list_tasks", obj("filter=", string(obj("taskListId", list, "state", "UNCOMPLETED")), "pageSize=", "100"))
+	if err != nil {
+		return nil, err
+	}
+	var out []Task
+	for k := 0; k < r.n("tasks"); k++ {
+		t := i("tasks", k)
+		d := r.s(t + ".deadlineDate")
+		if d == "" {
+			d = r.s(t + ".scheduledDate")
+		}
+		out = append(out, Task{r.s(t + ".id"), r.s(t + ".title"), d})
+	}
+	return out, nil
+}
+
+// AddItem: a task on a list (due "2006-01-02" or "": its deadline).
+func (g *G) AddItem(id, summary, due, note string) error {
+	list, err := g.listID(id)
+	if err != nil {
+		return err
+	}
+	zone := ""
+	if due != "" {
+		_, zone = g.clock()
+	}
+	_, err = g.call(g.TasksURL, "create_task", obj("title", summary, "taskListId", list, "description", note, "deadlineDate", due, "timeZone", zone))
+	return err
+}
+
+// RemoveItem: a task off a list, by its own title on it: marked done (complete_task: Google's delete asks the person
+// to confirm; a task done leaves the open list the same and can be brought back).
+func (g *G) RemoveItem(id, item string) error {
+	ts, err := g.Tasks(id)
+	if err != nil {
+		return err
+	}
+	for _, t := range ts {
+		if t.Title == item {
+			_, err := g.call(g.TasksURL, "complete_task", obj("taskId", t.ID))
+			return err
+		}
+	}
+	return errors.New("no " + strconv.Quote(item) + " on it")
+}
+
+// ---- Gmail: her reading of the person's mail and her drafts. No sending: the person sends a draft.
+
+// Mail is one message as she reads it.
+type Mail struct {
+	ID, ThreadID, From, To, Subject, Date, Snippet, Body string
+	Unread                                               bool
+}
+
+func mailAt(r doc, m string) Mail {
+	from := r.s(m + ".sender")
+	for k := 0; k < r.n(m+".addressDisplayNames"); k++ {
+		a := i(m+".addressDisplayNames", k)
+		if dn := r.s(a + ".displayName"); dn != "" && strings.Contains(from, r.s(a+".address")) {
+			from = dn
+		}
+	}
+	unread := false
+	for k := 0; k < r.n(m+".labelIds"); k++ {
+		unread = unread || r.s(i(m+".labelIds", k)) == "UNREAD"
+	}
+	var to []string
+	for k := 0; k < r.n(m+".toRecipients"); k++ {
+		to = append(to, r.s(i(m+".toRecipients", k)))
+	}
+	return Mail{ID: r.s(m + ".id"), ThreadID: r.s(m + ".threadId"), From: from, To: strings.Join(to, ", "), Subject: r.s(m + ".subject"),
+		Date: r.s(m + ".date"), Snippet: r.s(m + ".snippet"), Body: r.s(m + ".plaintextBody"), Unread: unread}
+}
+
+// SearchMail: the threads a Gmail query finds, each its latest message; and Gmail's estimate of how many match.
+func (g *G) SearchMail(query string, n int) ([]Mail, int, error) {
+	r, err := g.call(g.GmailURL, "search_threads", obj("pageSize=", strconv.Itoa(max(1, min(n, 50))), "query", query))
+	if err != nil {
+		return nil, 0, err
+	}
+	var out []Mail
+	for k := 0; k < r.n("threads"); k++ {
+		t := i("threads", k)
+		ms := r.n(t + ".messages")
+		if ms == 0 {
+			continue
+		}
+		m := mailAt(r, i(t+".messages", ms-1))
+		if m.ThreadID == "" {
+			m.ThreadID = r.s(t + ".id")
+		}
+		out = append(out, m)
+	}
+	est, _ := strconv.Atoi(r.s("resultCountEstimate"))
+	if len(out) == 0 { // withheld is not "no mail"
+		held, why := 0, []string{}
+		for k := 0; k < r.n("omittedContent.omittedReasonCounts"); k++ {
+			o := i("omittedContent.omittedReasonCounts", k)
+			c, _ := strconv.Atoi(r.s(o + ".omittedCount"))
+			held += c
+			why = append(why, r.s(o+".reason"))
+		}
+		if held > 0 {
+			return nil, est, errors.New(ErrWithheld.Error() + ": Gmail withheld the " + strconv.Itoa(held) + " threads it found (about " +
+				strconv.Itoa(est) + " match; " + strings.Join(why, ", ") + "): it shows a mailbox's content only to an app that asks the person " +
+				"to confirm each read, and Nina cannot ask yet")
+		}
+	}
+	return out, max(est, len(out)), nil
+}
+
+// Thread: a thread's messages in order, as plain text.
+func (g *G) Thread(id string) ([]Mail, error) {
+	r, err := g.call(g.GmailURL, "get_thread", obj("threadId", id, "messageFormat", "PLAIN_TEXT"))
+	if err != nil {
+		return nil, err
+	}
+	var out []Mail
+	for k := 0; k < r.n("messages"); k++ {
+		out = append(out, mailAt(r, i("messages", k)))
+	}
+	return out, nil
+}
+
+// Draft: a draft in the person's Gmail (a reply when replyTo is a message's id); its id.
+func (g *G) Draft(to []string, subject, body, replyTo string) (string, error) {
+	t := ""
+	if len(to) > 0 {
+		t = strs(to)
+	}
+	r, err := g.call(g.GmailURL, "create_draft", obj("body", body, "to=", t, "subject", subject, "replyToMessageId", replyTo))
+	if err != nil {
+		return "", err
+	}
+	return r.s("id"), nil
+}
+
+// ---- Workspace search: one search across the person's Gmail, Drive, Calendar and Chat.
+
+// Found is one result of a Workspace search.
+type Found struct{ Kind, Title, Who, When, Snippet, URL, ID string }
+
+// Search: what Workspace search finds for the words, as Google ranks it.
+func (g *G) Search(query string) ([]Found, error) {
+	r, err := g.call(g.SearchURL, "search_corpus", obj("query", query))
+	if err != nil {
+		return nil, err
+	}
+	var out []Found
+	for k := 0; k < r.n("items"); k++ {
+		it := i("items", k)
+		switch {
+		case r.n(it+".gmailResult.thread.messages") > 0:
+			m := i(it+".gmailResult.thread.messages", r.n(it+".gmailResult.thread.messages")-1)
+			out = append(out, Found{Kind: "mail", Title: r.s(m + ".subject"), Who: r.s(m + ".sender"), Snippet: r.s(m + ".snippet"),
+				URL: r.s(m + ".viewUrl"), ID: r.s(it + ".gmailResult.thread.threadId")})
+		case r.has(it + ".driveResult"):
+			d := it + ".driveResult"
+			out = append(out, Found{Kind: "file", Title: r.s(d + ".title"), Snippet: r.s(d + ".contentSnippet"), URL: r.s(d + ".viewUrl"), ID: r.s(d + ".itemId")})
+		case r.has(it + ".calendarResult"):
+			e := it + ".calendarResult"
+			s := strings.TrimSpace(r.s(e+".location") + " " + r.s(e+".description"))
+			when := r.s(e + ".start.dateTime")
+			if when == "" {
+				when = r.s(e + ".start.date")
+			}
+			out = append(out, Found{Kind: "event", Title: r.s(e + ".title"), When: when, Snippet: s, URL: r.s(e + ".viewUrl"), ID: r.s(e + ".eventId")})
+		case r.n(it+".chatResult.messages") > 0:
+			m := i(it+".chatResult.messages", r.n(it+".chatResult.messages")-1)
+			who := r.s(m + ".sender.displayName")
+			if who == "" {
+				who = r.s(m + ".sender.email")
+			}
+			out = append(out, Found{Kind: "chat", Who: who, When: r.s(m + ".createTime"), Snippet: r.s(m + ".plaintextBody"), URL: r.s(m + ".viewUrl")})
+		}
+	}
+	return out, nil
+}

@@ -1,6 +1,5 @@
-# A tag v*: the plugin's process binaries, attached to the tag's release. Nina's plugin store takes the one for its
-# machine (nina-live market: nina-google-<os>-<arch>, as plugin.yaml's process.exec). Static (CGO off): it runs in her
-# persona's container from the mounted store, whatever the container has.
+# A tag v*: the plugin's WASM module, attached to the tag's release. Nina's plugin store takes it (nina-live market:
+# plugin.yaml's module.wasm, nina-google.wasm, the same file for every machine) and loads it into her process.
 name: release
 on:
   push:
@@ -8,7 +7,7 @@ on:
 permissions:
   contents: write
 jobs:
-  binaries:
+  module:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -16,16 +15,20 @@ jobs:
         with:
           go-version-file: go.mod
       - name: test
-        run: CGO_ENABLED=0 go test ./cmd/nina-google ./google ./workspace
+        run: CGO_ENABLED=0 go test ./gmod ./cmd/nina-google ./google ./workspace
+      - name: tinygo
+        run: | # TinyGo 0.45.0 (its release on GitHub, checked against its digest)
+          curl -fsSL -o tinygo.tgz https://github.com/tinygo-org/tinygo/releases/download/v0.45.0/tinygo0.45.0.linux-amd64.tar.gz
+          echo "a8557e525b8b125b02ca52b6ece5ec3bd9bda8e6d9a04321a3b3a9c5c82bc8a8  tinygo.tgz" | sha256sum -c
+          mkdir -p "$RUNNER_TEMP/tinygo" && tar -xzf tinygo.tgz -C "$RUNNER_TEMP/tinygo" --strip-components=1 && rm tinygo.tgz
+          echo "$RUNNER_TEMP/tinygo/bin" >> "$GITHUB_PATH"
       - name: build
         run: |
           mkdir dist
-          for arch in amd64 arm64; do
-            CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -ldflags "-s -w" -o dist/nina-google-linux-$arch ./cmd/nina-google
-          done
+          tinygo build -target=wasip1 -buildmode=c-shared -no-debug -opt=z -o dist/nina-google.wasm ./cmd/nina-google-module
           v=$(sed -n 's/^version: *//p' plugin.yaml)
           [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "plugin.yaml's version $v is not the tag $GITHUB_REF_NAME"; exit 1; }
       - name: release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --notes "nina-google, the plugin's own process (linux amd64, arm64)" || gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --notes "nina-google.wasm, the plugin as a WASM module loaded into Nina's process" || gh release upload "$GITHUB_REF_NAME" dist/* --clobber

@@ -3,23 +3,86 @@
 # person's own project in Google's personal mode. Parts not yet here say where they live.
 name: google-services
 kind: full
-version: 0.5.3
+version: 0.6.0
 line: "Google: one search across your Gmail, Drive, Calendar and Chat; her Calendar, Tasks and Gmail (through Google's MCP servers), YouTube on her screen, photos into her albums"
 domains: [agenda]               # domains/<pkg>; images in domains/images.golden
 composed_in: [devices, workspaces/live/domains]   # nina-narratives
 world: calendars, lists, albums (the agenda domain's handles for now)
-process:                        # its own process (cmd/nina-google; the user, 2026-12-03: a binary is a plugin, shipped
-  exec: nina-google             # separately, kept in her plugin store): her tasks' Calendar and Tasks tools (MCP) and
-  mcp: true                     # her world's lines. Its release carries nina-google-<os>-<arch> (.github/workflows).
-                                # Google is reached only through Google's own Workspace MCP servers (package workspace:
-                                # calendarmcp, tasksmcp; the user, 2026-12-04: "Google MCP to all services is our new
-                                # foundation"): Workspace search (Gmail, Drive, Calendar, Chat at once), Calendar, Tasks,
-                                # Gmail (read, drafts; never sent). Its sign-in:
-                                # NINA_PLUGIN_DATA/google-token.json (nina-google-auth's file). Outside MCP, only what has no
-                                # MCP server: YouTube (its Data API key) and Google Photos' Picker (media: nina-live procmedia.go)
+module:                         # a WASM module in Nina's own process, on her contract (nina-live wasmplug/ABI.md;
+  wasm: nina-google.wasm        # cmd/nina-google-module, package gmod): Google is reached only through Google's own
+  mcp: true                     # Workspace MCP servers, by her MCP client (the mcp facility; the user, 2026-12-04:
+                                # "Google MCP to all services is our new foundation"): Workspace search (Gmail, Drive,
+                                # Calendar, Chat at once), Calendar, Tasks, Gmail (read, drafts; never sent). Its sign-in:
+                                # google-token.json in its data folder (nina-google-auth's file). Outside MCP, only what has
+                                # no MCP server: YouTube (its Data API key) and Google Photos' Picker (photos relayed by Nina).
+                                # Its release carries nina-google.wasm. The old process (cmd/nina-google) is kept as source.
   media: [videos, photos]
+  tools:
+    - name: google_calendar_events
+      description: "The person's Google Calendar: the events from now on, within days (default 7), in words."
+      input_schema: {"properties": {"calendar": {"description": "a calendar id (default the person's own)", "type": "string"}, "days": {"description": "how many days ahead (default 7)", "type": "string"}}, "required": [], "type": "object"}
+    - name: google_calendar_add
+      description: "Put an event in the person's Google Calendar. start and end in local time, \"YYYY-MM-DD HH:MM\"."
+      input_schema: {"properties": {"calendar": {"description": "a calendar id (default the person's own)", "type": "string"}, "end": {"description": "YYYY-MM-DD HH:MM", "type": "string"}, "note": {"description": "its description (optional)", "type": "string"}, "start": {"description": "YYYY-MM-DD HH:MM", "type": "string"}, "summary": {"description": "the event's title", "type": "string"}}, "required": ["summary", "start", "end"], "type": "object"}
+    - name: google_tasks
+      description: "The open tasks on one of the person's Google Tasks lists (default the first), with their due days."
+      input_schema: {"properties": {"list": {"description": "a list's title or id (default the person's first)", "type": "string"}}, "required": [], "type": "object"}
+    - name: google_task_lists
+      description: "The person's Google Tasks lists, by title."
+      input_schema: {"properties": {}, "required": [], "type": "object"}
+    - name: google_task_add
+      description: "Put a task on one of the person's Google Tasks lists. due \"YYYY-MM-DD\" or empty."
+      input_schema: {"properties": {"due": {"description": "YYYY-MM-DD (optional)", "type": "string"}, "list": {"description": "a list's title or id (default the person's first)", "type": "string"}, "note": {"description": "a note (optional)", "type": "string"}, "title": {"description": "the task", "type": "string"}}, "required": ["title"], "type": "object"}
+    - name: google_task_remove
+      description: "Take a task off one of the person's Google Tasks lists, by its title as it is on the list."
+      input_schema: {"properties": {"list": {"description": "a list's title or id (default the person's first)", "type": "string"}, "title": {"description": "its title on the list", "type": "string"}}, "required": ["title"], "type": "object"}
+    - name: google_search
+      description: "Search everything of the person's at once: Gmail, Drive, Calendar and Chat (Google's Workspace search). First when the person asks where or what something was and names no one place; then her mail tool to read a mail's thread."
+      input_schema: {"properties": {"query": {"description": "the words, as the person would search (\"photography walks in june\")", "type": "string"}}, "required": ["query"], "type": "object"}
+    - name: nina_mail_search
+      description: "The person's Gmail: the threads a Gmail search finds (Gmail's syntax, e.g. \"is:unread in:inbox\", \"from:anna newer_than:7d\"; default the inbox), newest first: who, subject, when, a line of it, the thread's id."
+      input_schema: {"properties": {"n": {"description": "how many (default 10, at most 25)", "type": "string"}, "query": {"description": "a Gmail search (default in:inbox)", "type": "string"}}, "required": [], "type": "object"}
+    - name: nina_mail_read
+      description: "One Gmail thread, its messages in order as plain text (by the thread id her mail search gave)."
+      input_schema: {"properties": {"thread": {"description": "the thread's id", "type": "string"}}, "required": ["thread"], "type": "object"}
+    - name: nina_mail_draft
+      description: "Write a draft in the person's Gmail (never sent: the person reads and sends it). A reply: reply_to is the message's id (her mail read gives it). body: plain text, no Markdown."
+      input_schema: {"properties": {"body": {"description": "the text", "type": "string"}, "reply_to": {"description": "a message's id, to reply to it", "type": "string"}, "subject": {"description": "the subject (not needed for a reply)", "type": "string"}, "to": {"description": "the recipients' addresses, comma separated (not needed for a reply)", "type": "string"}}, "required": ["body"], "type": "object"}
+    - name: nina_agenda_names
+      description: "Nina's agenda: the task lists and calendars (hers, not her tasks')."
+      input_schema: {"properties": {}, "required": [], "type": "object"}
+    - name: nina_agenda_items
+      description: "Nina's agenda: a list's open items."
+      input_schema: {"properties": {"id": {"description": "the list", "type": "string"}}, "required": ["id"], "type": "object"}
+    - name: nina_agenda_events
+      description: "Nina's agenda: a calendar's coming events."
+      input_schema: {"properties": {"days": {"description": "how many days", "type": "string"}, "id": {"description": "the calendar", "type": "string"}, "n": {"description": "how many", "type": "string"}}, "required": ["id"], "type": "object"}
+    - name: nina_agenda_add
+      description: "Nina's agenda: an item on a list (her rules decided it)."
+      input_schema: {"properties": {"due": {"description": "YYYY-MM-DD", "type": "string"}, "id": {"description": "the list", "type": "string"}, "note": {"description": "her mark", "type": "string"}, "summary": {"description": "the item", "type": "string"}}, "required": ["id", "summary"], "type": "object"}
+    - name: nina_agenda_remove
+      description: "Nina's agenda: an item off a list, by its name on it (her rules decided it)."
+      input_schema: {"properties": {"id": {"description": "the list", "type": "string"}, "item": {"description": "the item", "type": "string"}}, "required": ["id", "item"], "type": "object"}
+    - name: nina_agenda_event
+      description: "Nina's agenda: an event in a calendar, local times \"YYYY-MM-DD HH:MM:SS\" (her rules decided it)."
+      input_schema: {"properties": {"end": {"description": "its end", "type": "string"}, "id": {"description": "the calendar", "type": "string"}, "note": {"description": "her mark", "type": "string"}, "start": {"description": "its start", "type": "string"}, "summary": {"description": "its title", "type": "string"}}, "required": ["id", "summary", "start", "end"], "type": "object"}
+    - name: nina_videos_search
+      description: "Nina's screen: YouTube videos for words (hers, not her tasks')."
+      input_schema: {"properties": {"n": {"description": "how many", "type": "string"}, "words": {"description": "what to find", "type": "string"}}, "required": ["words"], "type": "object"}
+    - name: nina_videos_playlist
+      description: "Nina's screen: a playlist by name."
+      input_schema: {"properties": {"name": {"description": "its name", "type": "string"}}, "required": ["name"], "type": "object"}
+    - name: nina_photos_new
+      description: "Nina's albums: a new picking session."
+      input_schema: {"properties": {}, "required": [], "type": "object"}
+    - name: nina_photos_picking
+      description: "Nina's albums: a picking session now."
+      input_schema: {"properties": {"id": {"description": "the session", "type": "string"}}, "required": ["id"], "type": "object"}
+    - name: nina_photos_copy
+      description: "Nina's albums: a finished session's photos into an album."
+      input_schema: {"properties": {"album": {"description": "the album's name", "type": "string"}, "id": {"description": "the session", "type": "string"}}, "required": ["id", "album"], "type": "object"}
 provides:                       # Nina's skills it provides (nina-narratives methodology/SKILLS-AND-PROVIDERS.md; nina-live
-                                # app/skills.go): her own nina_* tools on its MCP server, never her tasks'
+                                # app/skills.go): her own nina_* tools, served by Nina for its module, never her tasks'
   agenda:                       # her agenda domain's backend and her read tools' lists (nina_agenda_*)
     handles: {nina_cal: primary, person_cal: primary, my_tasks: "@default", shopping: "Shopping list"}
   media: [videos, photos]       # her screen's videos, her albums' picker (nina_videos_*, nina_photos_*)
