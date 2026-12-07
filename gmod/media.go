@@ -202,3 +202,76 @@ func (g *G) CopyPicked(id, title string) (int, error) {
 	_, err := g.api("DELETE", g.PickerURL+"/sessions/"+esc(id), nil)
 	return n, err
 }
+
+// albumKey: an album's name as said: lower case, no apostrophes, single spaces ("Nina's Gallery", "ninas gallery").
+func albumKey(t string) string {
+	t = strings.ToLower(strings.NewReplacer("'", "", "\u2019", "", "\u2018", "", "`", "").Replace(t))
+	return strings.Join(strings.Fields(t), " ")
+}
+
+// AlbumPhotos: the photos of her album named (as said; "" her gallery) for her screens' slideshow, as URLs sized
+// for a screen (an hour each), and the album's own title. Her own albums only: the Library API shows an app the
+// photos it uploaded (the picker's copies). (The user, 2026-12-07: the gallery showed her 26 scenes, the album's
+// listing lost when Google became a plugin.)
+func (g *G) AlbumPhotos(said string, max int) (string, []string, error) {
+	if said == "" {
+		said = "Nina's gallery"
+	}
+	k := albumKey(said)
+	type al struct{ id, title string }
+	var all []al
+	tok := ""
+	for p := 0; p < 20; p++ {
+		u := g.PhotosURL + "/albums?pageSize=50"
+		if tok != "" {
+			u += "&pageToken=" + esc(tok)
+		}
+		r, err := g.api("GET", u, nil)
+		if err != nil {
+			return "", nil, err
+		}
+		for a := 0; a < r.n("albums"); a++ {
+			all = append(all, al{r.s(i("albums", a) + ".id"), r.s(i("albums", a) + ".title")})
+		}
+		if tok = r.s("nextPageToken"); tok == "" {
+			break
+		}
+	}
+	var found *al
+	for n := range all {
+		if albumKey(all[n].title) == k {
+			found = &all[n]
+			break
+		}
+	}
+	for n := range all { // "the gallery" for "Nina's gallery"
+		if found == nil && k != "" && strings.Contains(albumKey(all[n].title), k) {
+			found = &all[n]
+		}
+	}
+	if found == nil {
+		return "", nil, errors.New("no album \"" + said + "\"")
+	}
+	var urls []string
+	tok = ""
+	for p := 0; p < 20 && len(urls) < max; p++ {
+		body := obj("albumId", found.id, "pageSize=", "100")
+		if tok != "" {
+			body = obj("albumId", found.id, "pageSize=", "100", "pageToken", tok)
+		}
+		r, err := g.api("POST", g.PhotosURL+"/mediaItems:search", body)
+		if err != nil {
+			return found.title, nil, err
+		}
+		for m := 0; m < r.n("mediaItems") && len(urls) < max; m++ {
+			it := i("mediaItems", m)
+			if strings.HasPrefix(r.s(it+".mimeType"), "image/") && r.s(it+".baseUrl") != "" {
+				urls = append(urls, r.s(it+".baseUrl")+"=w1600-h1600") // at most 1600 px a side
+			}
+		}
+		if tok = r.s("nextPageToken"); tok == "" {
+			break
+		}
+	}
+	return found.title, urls, nil
+}

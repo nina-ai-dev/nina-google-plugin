@@ -172,7 +172,9 @@ func google(t *testing.T) (*httptest.Server, *[]string) {
 				w.Write([]byte(`{"id":"al2"}`))
 				return
 			}
-			w.Write([]byte(`{"albums":[{"id":"al1","title":"Holidays"}]}`))
+			w.Write([]byte(`{"albums":[{"id":"al1","title":"Holidays"},{"id":"al3","title":"Nina’s Gallery"}]}`))
+		case "/photos/mediaItems:search":
+			w.Write([]byte(`{"mediaItems":[{"id":"g1","mimeType":"image/jpeg","baseUrl":"https://lh3/g1"},{"id":"g2","mimeType":"video/mp4","baseUrl":"https://lh3/g2"}]}`))
 		case "/photos/uploads":
 			w.Write([]byte("up-" + r.Header.Get("X-Goog-Upload-File-Name") + "-" + string(b)))
 		case "/photos/mediaItems:batchCreate":
@@ -264,6 +266,8 @@ func TestItsToolsAnswerAsTheProcessDid(t *testing.T) {
 		{"nina_photos_new", `{}`, `{"ID":"ps1","URI":"https://photos.google.com/picker/ps1","Done":false,"Expires":"2026-12-05T17:00:00Z"}`},
 		{"nina_photos_picking", `{"id":"ps1"}`, `"Done":true`},
 		{"nina_photos_copy", `{"id":"ps1","album":"Nina"}`, `{"copied":1}`},
+		{"nina_photos_album", `{"album":""}`, `{"album":"Nina’s Gallery","photos":["https://lh3/g1=w1600-h1600"]}`},
+		{"nina_photos_album", `{"album":"the beach"}`, `error: nina_photos_album: no album "the beach"`},
 		{"nope", `{}`, "error: nope: no tool nope"},
 	} {
 		got, err := g.Tool(c.name, []byte(c.args))
