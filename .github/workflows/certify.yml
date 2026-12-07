@@ -30,7 +30,7 @@ env:
 jobs:
   certify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 90   # as nina-narratives' certify (890b315): 45-60 min since the alignment steps; cancelled at 30 on 2026-12-07
     steps:
       - uses: actions/checkout@v4
         with: {path: nina-google-plugin}
