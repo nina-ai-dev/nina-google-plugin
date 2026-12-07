@@ -361,6 +361,12 @@ func (g *G) tool(name string, arg func(string) string, num func(string, int) int
 			return "", err
 		}
 		return string(obj("ID", s.ID, "URI", s.URI, "Done=", strconv.FormatBool(s.Done), "Expires", s.Expires.UTC().Format(time.RFC3339))), nil
+	case "nina_photos_album":
+		t, urls, err := g.AlbumPhotos(arg("album"), 300)
+		if err != nil {
+			return "", err
+		}
+		return string(obj("album", t, "photos=", strs(urls))), nil
 	case "nina_photos_copy":
 		n, err := g.CopyPicked(arg("id"), arg("album"))
 		if err != nil {

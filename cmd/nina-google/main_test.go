@@ -229,6 +229,9 @@ func (p *photoFake) NewPicking(context.Context) (google.PickerSession, error) {
 func (p *photoFake) Picking(_ context.Context, id string) (google.PickerSession, error) {
 	return google.PickerSession{ID: id, Done: true}, nil
 }
+func (p *photoFake) AlbumPhotos(_ context.Context, said string, _ int) (string, []string, error) {
+	return "Nina's gallery", []string{"https://lh3/g1=w1600-h1600"}, nil
+}
 func (p *photoFake) CopyPicked(_ context.Context, id, album string) (int, error) {
 	p.copied = append(p.copied, id+" "+album)
 	return 2, nil
@@ -256,6 +259,7 @@ func TestHerScreensMediaForNina(t *testing.T) {
 		{"nina_photos_new", nil, `"URI":"https://photos.google.com/picker/s1"`},
 		{"nina_photos_picking", map[string]any{"id": "s1"}, `"Done":true`},
 		{"nina_photos_copy", map[string]any{"id": "s1", "album": "Nina's gallery"}, `{"copied":2}`},
+		{"nina_photos_album", map[string]any{"album": ""}, `{"album":"Nina's gallery","photos":["https://lh3/g1=w1600-h1600"]}`},
 	} {
 		if txt, e := s.call(context.Background(), c.tool, c.args); e || !strings.Contains(txt, c.want) {
 			t.Errorf("%s: %s (%v)", c.tool, txt, e)

@@ -78,6 +78,9 @@ module:                         # a WASM module in Nina's own process, on her co
     - name: nina_photos_picking
       description: "Nina's albums: a picking session now."
       input_schema: {"properties": {"id": {"description": "the session", "type": "string"}}, "required": ["id"], "type": "object"}
+    - name: nina_photos_album
+      description: "Nina's screen: the photos of one of her albums for the slideshow (URLs for an hour)."
+      input_schema: {"properties": {"album": {"description": "the album's name (\"\" her gallery)", "type": "string"}}, "required": [], "type": "object"}
     - name: nina_photos_copy
       description: "Nina's albums: a finished session's photos into an album."
       input_schema: {"properties": {"album": {"description": "the album's name", "type": "string"}, "id": {"description": "the session", "type": "string"}}, "required": ["id", "album"], "type": "object"}

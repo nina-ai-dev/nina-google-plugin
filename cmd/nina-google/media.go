@@ -27,6 +27,7 @@ type Photos interface {
 	NewPicking(ctx context.Context) (google.PickerSession, error)
 	Picking(ctx context.Context, id string) (google.PickerSession, error)
 	CopyPicked(ctx context.Context, id, album string) (int, error)
+	AlbumPhotos(ctx context.Context, said string, max int) (string, []string, error)
 }
 
 // youTube: the key (its settings' youtube_key, else NINA_PLUGIN_DATA/youtube.key) and her playlists ("Name=ID, …").
@@ -123,6 +124,19 @@ func (s *Server) mediaTools() []tool {
 					return "", err
 				}
 				return text(p.Picking(ctx, str(a, "id")))
+			}},
+		{"nina_photos_album", "Nina's screen: the photos of one of her albums for the slideshow (URLs for an hour).",
+			props(nil, map[string]string{"album": "the album's name (\"\" her gallery)"}),
+			func(ctx context.Context, _ Agenda, a map[string]any) (string, error) {
+				p, err := pho()
+				if err != nil {
+					return "", err
+				}
+				t, urls, err := p.AlbumPhotos(ctx, str(a, "album"), 300)
+				if urls == nil {
+					urls = []string{}
+				}
+				return text(map[string]any{"album": t, "photos": urls}, err)
 			}},
 		{"nina_photos_copy", "Nina's albums: a finished session's photos into an album.",
 			props([]string{"id", "album"}, map[string]string{"id": "the session", "album": "the album's name"}),

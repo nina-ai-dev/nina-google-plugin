@@ -136,3 +136,47 @@ func (c *Client) Upload(ctx context.Context, album, name string, data []byte) er
 	body := map[string]any{"albumId": id, "newMediaItems": []any{map[string]any{"simpleMediaItem": map[string]any{"uploadToken": string(b), "fileName": name}}}}
 	return c.call(ctx, "POST", c.photosURL()+"/mediaItems:batchCreate", body, nil)
 }
+
+// albumKey: an album's name as said: lower case, no apostrophes, single spaces.
+func albumKey(t string) string {
+	t = strings.ToLower(strings.NewReplacer("'", "", "\u2019", "", "\u2018", "", "`", "").Replace(t))
+	return strings.Join(strings.Fields(t), " ")
+}
+
+// AlbumPhotos: the photos of her album named (as said; "" her gallery) as URLs sized for a screen, and its title.
+func (c *Client) AlbumPhotos(ctx context.Context, said string, max int) (string, []string, error) {
+	if said == "" {
+		said = "Nina's gallery"
+	}
+	as, err := c.Albums(ctx)
+	if err != nil {
+		return "", nil, err
+	}
+	k := albumKey(said)
+	var found *Album
+	for n := range as {
+		if albumKey(as[n].Title) == k {
+			found = &as[n]
+			break
+		}
+	}
+	for n := range as {
+		if found == nil && k != "" && strings.Contains(albumKey(as[n].Title), k) {
+			found = &as[n]
+		}
+	}
+	if found == nil {
+		return "", nil, fmt.Errorf("no album %q", said)
+	}
+	ps, err := c.Photos(ctx, found.ID, max)
+	if err != nil {
+		return found.Title, nil, err
+	}
+	urls := make([]string, 0, len(ps))
+	for _, p := range ps {
+		if p.URL != "" {
+			urls = append(urls, p.URL+"=w1600-h1600")
+		}
+	}
+	return found.Title, urls, nil
+}
