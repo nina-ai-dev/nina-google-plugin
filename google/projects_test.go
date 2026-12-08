@@ -167,7 +167,7 @@ func TestHerProjectsAndKeysMadeInThePersonsAccount(t *testing.T) {
 	base := map[string]string{"cloudresourcemanager": srv.URL, "serviceusage": srv.URL, "apikeys": srv.URL}
 	var steps []string
 	run := func() (Provisioned, error) {
-		p := &Provision{Token: "tok", Base: base, Poll: time.Millisecond, RetryFor: 2 * time.Second,
+		p := &Provision{Token: "tok", Base: base, Poll: time.Millisecond, Waits: quick,
 			TasksAPIs: []string{"calendar-json.googleapis.com", "tasks.googleapis.com", Gemini}, YouTube: true,
 			Progress: func(s string) { steps = append(steps, s) }}
 		return p.Run(context.Background())
@@ -216,7 +216,7 @@ func TestHerProjectsAndKeysMadeInThePersonsAccount(t *testing.T) {
 	defer srv2.Close()
 	b2 := map[string]string{"cloudresourcemanager": srv2.URL, "serviceusage": srv2.URL, "apikeys": srv2.URL}
 	t0 := time.Now()
-	_, err = (&Provision{Token: "tok", Base: b2, Poll: time.Millisecond, RetryFor: 5 * time.Second}).Run(context.Background())
+	_, err = (&Provision{Token: "tok", Base: b2, Poll: time.Millisecond, Waits: quick}).Run(context.Background())
 	if !TermsNotAccepted(err) || time.Since(t0) > time.Second || g.creates != 0 {
 		t.Fatalf("CONTROL: %v (%v), creates %d", err, time.Since(t0), g.creates)
 	}
@@ -230,7 +230,7 @@ func TestANewProjectsFirstCalls(t *testing.T) {
 	f.flaky["p1"] = 2
 	srv := httptest.NewServer(f)
 	defer srv.Close()
-	k := &KeyMaker{Token: "tok", Project: "p1", Poll: time.Millisecond, RetryFor: 2 * time.Second,
+	k := &KeyMaker{Token: "tok", Project: "p1", Poll: time.Millisecond, Waits: quick,
 		Base: map[string]string{"serviceusage": srv.URL, "apikeys": srv.URL}}
 	if err := k.Enable(context.Background(), Gemini, "apikeys.googleapis.com"); err != nil {
 		t.Fatal(err)
@@ -274,7 +274,7 @@ func TestANewProjectNotYetEverywhere(t *testing.T) {
 	var logs []string
 	known := map[string]string{}
 	run := func(k map[string]string) (Provisioned, error) {
-		p := &Provision{Token: "tok", Base: base, Poll: time.Millisecond, RetryFor: time.Second, Known: k,
+		p := &Provision{Token: "tok", Base: base, Poll: time.Millisecond, Waits: quick, Known: k,
 			Remember: func(role, id string) { known[role] = id },
 			Logf:     func(f string, a ...any) { logs = append(logs, fmt.Sprintf(f, a...)) }}
 		return p.Run(context.Background())
@@ -305,7 +305,7 @@ func TestOneOfSeveralLabelledProjects(t *testing.T) {
 	defer srv.Close()
 	f.projects["nina-voice-old"] = Project{ProjectID: "nina-voice-old", State: "ACTIVE", Labels: map[string]string{"nina": "voice"}, CreateTime: "2026-12-05T10:00:00Z"}
 	f.projects["nina-voice-new"] = Project{ProjectID: "nina-voice-new", State: "ACTIVE", Labels: map[string]string{"nina": "voice"}, CreateTime: "2026-12-05T10:01:00Z"}
-	k := &KeyMaker{Token: "tok", Base: map[string]string{"cloudresourcemanager": srv.URL, "apikeys": srv.URL}}
+	k := &KeyMaker{Token: "tok", Waits: quick, Base: map[string]string{"cloudresourcemanager": srv.URL, "apikeys": srv.URL}}
 	p, made, err := k.EnsureProject(context.Background(), "voice", "Nina voice", "", VoiceKeyName)
 	if err != nil || made || p.ProjectID != "nina-voice-old" {
 		t.Fatalf("no key anywhere: the oldest: %v %v %v", p.ProjectID, made, err)
@@ -366,3 +366,6 @@ type quotaSrc struct{ project string }
 
 func (q quotaSrc) AccessToken(context.Context) (string, error) { return "at", nil }
 func (q quotaSrc) QuotaProject() string                        { return q.project }
+
+// quick: a test's waits between tries (three retries, as Settle's)
+var quick = []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}

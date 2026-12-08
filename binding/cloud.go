@@ -110,7 +110,32 @@ type cloudJob struct {
 	running  bool
 	progress string
 	result   *setup.Result
-	err      string // the last failure's reason ("": none): the cloud step says it (and opens the console for its terms)
+	err      string    // the last failure's reason ("": none): the cloud step says it (and opens the console for its terms)
+	made     time.Time // her projects and keys last made or found: Google may still be settling them (fresh)
+}
+
+// Fresh: how long after her projects and keys were made (or her sign-in) her checks wait for Google to settle them
+// (setup.Settle's retries); later, a refusal is said at once (one try: an API turned off stays off).
+var Fresh = 15 * time.Minute
+
+// fresh: her projects, keys or sign-in are minutes old: Google may not show them everywhere yet
+func (s *gs) fresh() bool {
+	j := &s.g.cloud
+	j.mu.Lock()
+	made := j.made
+	j.mu.Unlock()
+	if t := s.store().Token(); t != nil && t.Granted.After(made) {
+		made = t.Granted
+	}
+	return !made.IsZero() && time.Since(made) < Fresh
+}
+
+// waits: the setup's waits while Google settles what was just made (nil: setup.Settle), none after
+func (s *gs) waits() []time.Duration {
+	if !s.fresh() {
+		return []time.Duration{}
+	}
+	return s.Waits
 }
 
 func (j *cloudJob) state() (running bool, progress string, r *setup.Result) {
@@ -129,35 +154,66 @@ func (s *gs) cloudFailed() string {
 // keysWork: the keys she has (the voice's, her tasks', YouTube's as chosen) answer; nothing: what is missing
 func (s *gs) keysWork(ctx context.Context) setup.Result {
 	var ok, bad []string
+	var parts []setup.Part
+	add := func(r setup.Result, p setup.Part, works, fails string) {
+		if p.OK {
+			ok = append(ok, works)
+		} else {
+			bad = append(bad, fails+r.Detail)
+		}
+		parts = append(parts, p)
+	}
 	if s.wantGemini() {
 		if s.wantVoice() || !s.twoKeys() || setup.ReadKey(s.P.Gemini) != "" {
-			if r := setup.CheckGemini(ctx, s.Setup, ""); r.OK || busy(r) {
-				ok = append(ok, "the voice's Gemini key works")
-			} else {
-				bad = append(bad, "the voice's Gemini key: "+r.Detail)
-			}
+			r, p := s.keyPart(ctx, "voice_key", setup.ReadKey(s.P.Gemini))
+			add(r, p, "the voice's Gemini key works", "the voice's Gemini key: ")
 		}
 		if s.twoKeys() {
-			if k := setup.ReadKey(s.P.GeminiTasks); k == "" {
-				bad = append(bad, "her tasks' Gemini key: not set")
-			} else if r := setup.CheckGemini(ctx, s.Setup, k); r.OK || busy(r) {
-				ok = append(ok, "her tasks' Gemini key works")
-			} else {
-				bad = append(bad, "her tasks' Gemini key: "+r.Detail)
-			}
+			r, p := s.keyPart(ctx, "tasks_key", setup.ReadKey(s.P.GeminiTasks))
+			add(r, p, "her tasks' Gemini key works", "her tasks' Gemini key: ")
 		}
 	}
 	if s.chose("youtube") {
-		if r := checkYouTube(ctx, s, ""); r.OK {
-			ok = append(ok, r.Detail)
-		} else {
-			bad = append(bad, r.Detail)
-		}
+		r, p := s.keyPart(ctx, "youtube_key", setup.ReadKey(s.P.YouTube))
+		add(r, p, r.Detail, "")
 	}
 	if len(bad) > 0 {
-		return setup.Result{Detail: strings.Join(append(bad, ok...), "; ")}
+		return setup.Result{Detail: strings.Join(append(bad, ok...), "; "), Parts: parts}
 	}
-	return setup.Result{OK: true, Detail: strings.Join(ok, "; ")}
+	return setup.Result{OK: true, Detail: strings.Join(ok, "; "), Parts: parts}
+}
+
+// keyTitles: her keys as her setup's screen names them
+var keyTitles = map[string]string{"voice_key": "my voice's key", "tasks_key": "my tasks' key", "youtube_key": "YouTube's key"}
+
+// keyPart: one key of hers checked (id: voice_key, tasks_key: Gemini's models; youtube_key: YouTube's categories),
+// tried again while Google settles a key just made (fresh: three retries); a 503 from a busy Gemini is a good key.
+func (s *gs) keyPart(ctx context.Context, id, key string) (setup.Result, setup.Part) {
+	p := setup.Part{ID: id, Title: keyTitles[id]}
+	if key == "" {
+		p.Detail = "not set"
+		return setup.Result{Detail: "not set"}, p
+	}
+	var r setup.Result
+	if id == "youtube_key" {
+		p.Tries = setup.Retry(ctx, s.Sleep, s.waits(), func() bool {
+			var code int
+			var b []byte
+			r, code, b = youTube(ctx, s, key)
+			p.Later = !r.OK && code != 0 && setup.Propagating(code, b)
+			return p.Later
+		})
+		p.OK = r.OK
+	} else {
+		r, p.Later, p.Tries = setup.CheckGeminiSettled(ctx, s.Setup, key, s.waits())
+		p.OK = r.OK || busy(r)
+	}
+	if p.OK {
+		p.Later = false
+	} else {
+		p.Detail = r.Detail
+	}
+	return r, p
 }
 
 // checkCloud: the cloud step. The keys she has work: done. Else her projects and keys are made in the background
@@ -217,10 +273,18 @@ func (s *gs) runCloud() {
 	}
 	s.Notify()
 	if r.OK {
-		if voice {
+		later := laterTitles(r.Parts)
+		switch {
+		case voice && later == "":
 			s.Narrate("I made my Google Cloud projects in your account, one for my voice and one for my tasks, and a key in each. Press Next.")
-		} else {
+		case later == "":
 			s.Narrate("I made my Google Cloud project for my tasks in your account, and its key. Press Next.")
+		case voice:
+			s.Narrate("I made my Google Cloud projects in your account, one for my voice and one for my tasks, and a key in each. " +
+				"Google is still turning on " + later + ": I check again later. Press Next.")
+		default:
+			s.Narrate("I made my Google Cloud project for my tasks in your account, and its key. " +
+				"Google is still turning on " + later + ": I check again later. Press Next.")
 		}
 	} else if r.Hint != "" {
 		s.Narrate(r.Hint)
@@ -246,7 +310,7 @@ func (s *gs) provision(ctx context.Context, progress func(string)) setup.Result 
 	if t := s.store().Token(); t != nil {
 		known = t.Projects
 	}
-	p := &google.Provision{Token: tok, HTTP: s.http(), Base: s.g.CloudBase, Poll: s.g.CloudPoll, RetryFor: s.g.CloudRetry,
+	p := &google.Provision{Token: tok, HTTP: s.http(), Base: s.g.CloudBase, Poll: s.g.CloudPoll, Waits: s.Waits, Sleep: google.Sleeper(s.Sleep),
 		TasksAPIs: apis, YouTube: s.chose("youtube") && setup.ReadKey(s.P.YouTube) == "", Progress: progress, NoVoice: !voice,
 		Known: known, Logf: log.Printf,
 		Remember: func(role, id string) { // kept at once: a later run (or this one failing further on) asks for it by id
@@ -297,6 +361,10 @@ func (s *gs) provision(ctx context.Context, progress func(string)) setup.Result 
 		return setup.Result{Detail: "the keys are kept, but not her calls' project: " + err.Error()}
 	}
 	s.WantRestart()
+	j := &s.g.cloud
+	j.mu.Lock()
+	j.made = time.Now() // Google settles them now: her checks below and her next ones wait for it (fresh)
+	j.mu.Unlock()
 	d := "your projects " + out.VoiceProject + " (voice) and " + out.TasksProject + " (tasks)"
 	if out.VoiceProject == "" {
 		d = "your project " + out.TasksProject + " (tasks; no voice wanted)"
@@ -310,8 +378,40 @@ func (s *gs) provision(ctx context.Context, progress func(string)) setup.Result 
 	if tasksPath == "" && voice {
 		d += " (her config names one key file: her tasks use the voice's)"
 	}
-	return setup.Result{OK: true, Detail: d}
+	// her keys enrolled, her projects made: each checked, again while Google settles it (three retries), and said
+	// per part: what is ready and what is not yet, not one failure for all
+	progress("checking that Google has your new keys and services ready")
+	r := setup.Result{OK: true, Detail: d}
+	for _, k := range []struct{ id, key, path string }{{"voice_key", out.VoiceKey, s.P.Gemini}, {"tasks_key", out.TasksKey, tasksPath},
+		{"youtube_key", out.YouTubeKey, s.P.YouTube}} {
+		if k.key == "" || (k.id == "tasks_key" && k.path == "" && voice) { // not made, or not kept (one key file: the voice's)
+			continue
+		}
+		_, p := s.keyPart(ctx, k.id, k.key)
+		r.OK = r.OK && p.OK
+		r.Parts = append(r.Parts, p)
+	}
+	if s.signedInFor() {
+		apis := s.googleAPIs(ctx)
+		r.Parts = append(r.Parts, apis.Parts...)
+	}
+	if l := setup.PartsLine(r.Parts); l != "" {
+		r.Detail += ". " + l
+	}
+	if !r.OK {
+		r.Hint = "Google refused one of my new keys: its reason is above. Press Check to try again."
+		for _, p := range r.Parts {
+			if p.Later && strings.HasSuffix(p.ID, "_key") {
+				r.Hint = "Google has made your keys but is not ready with them yet. Wait a minute, then press Check."
+			}
+		}
+		r.Say = r.Hint
+	}
+	return r
 }
+
+// signedInFor: her sign-in covers a service chosen (Calendar, Tasks, Photos): they are checked
+func (s *gs) signedInFor() bool { return len(s.scopes()) > 0 && s.store().Token() != nil }
 
 // busy: Gemini answered 503 (its models in high demand: live, 2026-12-05): the key is good, Google is busy
 func busy(r setup.Result) bool { return strings.Contains(r.Detail, "refused the key: 503 ") }
@@ -340,4 +440,18 @@ func (s *gs) clientFor(string) (client, error) {
 		return c, nil
 	}
 	return client{}, errNoNinaClient
+}
+
+// laterTitles: the parts not ready yet (Google still settling them), said ("Calendar and Tasks"; "": none)
+func laterTitles(parts []setup.Part) string {
+	var t []string
+	for _, p := range parts {
+		if p.Later {
+			t = append(t, p.Title)
+		}
+	}
+	if len(t) == 0 {
+		return ""
+	}
+	return andList(t)
 }

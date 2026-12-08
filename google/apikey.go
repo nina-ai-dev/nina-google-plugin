@@ -29,9 +29,11 @@ type KeyMaker struct {
 	Project string // the project's number (an OAuth client id's prefix) or id ("": calls on no project's quota: projects made, found)
 	Poll    time.Duration
 	Base    map[string]string // the services' base URLs (a test's server); nil: Google's
-	// RetryFor: how long a call Google refuses for now (a project or an API just made: 403, 404, 429, 5xx) is tried
-	// again (0: 90 s); a project's terms not accepted, a bad request: at once
-	RetryFor time.Duration
+	// Waits: the waits before a call Google refuses while what was just made settles (403, 404, a per-minute 429,
+	// 5xx: Settling) is tried again (nil: Settle, three retries); a real refusal (Refused: terms, sign-in, billing,
+	// quota, a bad request): at once. Sleep: how they are waited (nil: a real sleep; a test's clock)
+	Waits []time.Duration
+	Sleep Sleeper
 	// Logf: a call sent again without x-goog-user-project (nil: none)
 	Logf func(format string, args ...any)
 }
@@ -134,7 +136,7 @@ func (k *KeyMaker) wait(ctx context.Context, svc, version string, op operation) 
 
 // Enable turns the APIs on in the project (those on already: no change).
 func (k *KeyMaker) Enable(ctx context.Context, services ...string) error {
-	return k.retry(ctx, func() error {
+	return k.retry(ctx, "the APIs of "+k.Project, func() error {
 		var op operation
 		err := k.do(ctx, "POST", k.base("serviceusage")+"/v1/projects/"+k.Project+"/services:batchEnable",
 			map[string]any{"serviceIds": services}, &op)
@@ -160,7 +162,7 @@ func (k *KeyMaker) Key(ctx context.Context, name, service string) (string, error
 			} `json:"restrictions"`
 		} `json:"keys"`
 	}
-	if err := k.retry(ctx, func() error { return k.do(ctx, "GET", keys, nil, &list) }); err != nil { // the API just enabled: a while
+	if err := k.retry(ctx, "the keys of "+k.Project, func() error { return k.do(ctx, "GET", keys, nil, &list) }); err != nil { // the API just enabled: a while
 		return "", err
 	}
 	for _, key := range list.Keys {
@@ -170,13 +172,15 @@ func (k *KeyMaker) Key(ctx context.Context, name, service string) (string, error
 		var s struct {
 			KeyString string `json:"keyString"`
 		}
-		if err := k.do(ctx, "GET", k.base("apikeys")+"/v2/"+key.Name+"/keyString", nil, &s); err != nil {
+		if err := k.retry(ctx, "the key "+name, func() error {
+			return k.do(ctx, "GET", k.base("apikeys")+"/v2/"+key.Name+"/keyString", nil, &s)
+		}); err != nil {
 			return "", err
 		}
 		return s.KeyString, nil
 	}
 	var op operation
-	if err := k.retry(ctx, func() error {
+	if err := k.retry(ctx, "the key "+name+"'s making", func() error {
 		return k.do(ctx, "POST", keys, map[string]any{
 			"displayName":  name,
 			"restrictions": map[string]any{"apiTargets": []map[string]any{{"service": service}}},
@@ -184,8 +188,11 @@ func (k *KeyMaker) Key(ctx context.Context, name, service string) (string, error
 	}); err != nil {
 		return "", err
 	}
-	op, err := k.wait(ctx, "apikeys", "v2", op)
-	if err != nil {
+	// the key enrolled: its operation polled, again when Google does not show it yet
+	if err := k.retry(ctx, "the key "+name, func() (err error) {
+		op, err = k.wait(ctx, "apikeys", "v2", op)
+		return err
+	}); err != nil {
 		return "", err
 	}
 	var key struct {

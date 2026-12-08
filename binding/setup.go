@@ -442,7 +442,10 @@ func checkGoogle(ctx context.Context, s *gs, _ string) setup.Result {
 	return s.googleAPIs(ctx)
 }
 
-// googleAPIs: Calendar, Tasks and Photos called with her credential (what each said).
+// googleAPIs: Calendar, Tasks and Photos called with her credential (what each said), each a cheap read. Minutes
+// after her projects were made or her sign-in (fresh), a service Google is still turning on (403 SERVICE_DISABLED, 404,
+// her quota project not usable yet) is tried again three times (setup.Settle: 2 s, 5 s, 10 s), and said per service:
+// ready, not ready yet, or refused (the maintainer, 2026-12-08: "3 times check if calendar and other available").
 func (s *gs) googleAPIs(ctx context.Context) setup.Result {
 	g := google.FromSource(s.store())
 	g.HTTP = s.http()
@@ -456,16 +459,23 @@ func (s *gs) googleAPIs(ctx context.Context) setup.Result {
 		g.CalendarURL, g.TasksURL, g.PhotosURL, g.PickerURL = e+"/calendar", e+"/tasks", e+"/photos", e+"/picker"
 	}
 	var ok, bad []string
-	try := func(name string, f func() error) {
-		if err := f(); err != nil {
+	var parts []setup.Part
+	waits := s.waits()
+	try := func(id, title string, f func() error) {
+		var err error
+		tries := setup.Retry(ctx, s.Sleep, waits, func() bool { err = f(); return err != nil && google.Settling(err) })
+		p := setup.Part{ID: id, Title: title, OK: err == nil, Tries: tries}
+		if err != nil {
 			m := err.Error()
 			if len(m) > 120 {
 				m = m[:120] + "…"
 			}
-			bad = append(bad, name+" ("+m+")")
+			bad = append(bad, id+" ("+m+")")
+			p.Later, p.Detail = google.Settling(err), m
 		} else {
-			ok = append(ok, name)
+			ok = append(ok, id)
 		}
+		parts = append(parts, p)
 	}
 	if _, err := s.store().AccessToken(ctx); err != nil { // the token's refresh tells first
 		if errors.Is(err, creds.ErrInvalidGrant) {
@@ -474,23 +484,26 @@ func (s *gs) googleAPIs(ctx context.Context) setup.Result {
 		return setup.Result{Detail: err.Error()}
 	}
 	if s.chose("calendar") {
-		try("calendar", func() error { _, err := g.Events(ctx, "primary", 24*time.Hour, 1); return err })
+		try("calendar", "Calendar", func() error { _, err := g.Events(ctx, "primary", 24*time.Hour, 1); return err })
 	}
 	if s.chose("tasks") {
-		try("tasks", func() error { _, err := g.TaskLists(ctx); return err })
+		try("tasks", "Tasks", func() error { _, err := g.TaskLists(ctx); return err })
 	}
 	if s.chose("photos") {
-		try("photos", func() error { _, err := g.Albums(ctx); return err })
+		try("photos", "Photos", func() error { _, err := g.Albums(ctx); return err })
 	}
 	if len(bad) > 0 {
-		r := setup.Result{Detail: "works: " + strings.Join(ok, ", ") + "; fails: " + strings.Join(bad, "; ")}
+		r := setup.Result{Detail: "works: " + strings.Join(ok, ", ") + "; fails: " + strings.Join(bad, "; "), Parts: parts}
 		r.Hint = "Some of Google's services refused me. Enable their APIs in the project, then check again."
+		if later := laterTitles(parts); later != "" {
+			r.Hint = "Google is still turning on " + later + " in your project. Wait a minute, then press Check."
+		}
 		if len(ok) == 0 {
 			r.Detail = "fails: " + strings.Join(bad, "; ")
 		}
 		return r
 	}
-	r := setup.Result{OK: true, Detail: "my Google account works: " + strings.Join(ok, ", ")}
+	r := setup.Result{OK: true, Detail: "my Google account works: " + strings.Join(ok, ", "), Parts: parts}
 	if t := s.store().Token(); t != nil && t.Account != "" {
 		r.Detail = "my Google account (" + t.Account + ") works: " + strings.Join(ok, ", ")
 	}
