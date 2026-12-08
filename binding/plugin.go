@@ -34,10 +34,11 @@ type Google struct {
 	// ClientID, ClientFiles: Nina's own sign-in client (cloud.go: NinaDesktopClientID, NinaClientFiles; a test's)
 	ClientID    string
 	ClientFiles []string
-	// CloudBase, CloudPoll, CloudRetry: Google Cloud's APIs for the cloud step (a test's server; nil: Google's), its
-	// operations' polling and its retries (0: google.KeyMaker's)
-	CloudBase             map[string]string
-	CloudPoll, CloudRetry time.Duration
+	// CloudBase, CloudPoll: Google Cloud's APIs for the cloud step (a test's server; nil: Google's) and its operations'
+	// polling (0: google.KeyMaker's). Its retries while Google settles what was just made: the setup's Waits and Sleep
+	// (nina-live setup.Settle: three, 2 s, 5 s, 10 s)
+	CloudBase map[string]string
+	CloudPoll time.Duration
 	// UserInfo: Google's userinfo (the token's own account; "": https://www.googleapis.com/oauth2/v3/userinfo)
 	UserInfo string
 	// QuotaWaits: her setup's check of her services: a call refused for her quota project waits each, then goes without
@@ -183,23 +184,29 @@ func checkServices(_ context.Context, s *gs, _ string) setup.Result {
 
 // checkYouTube: the key reads YouTube's video categories (1 unit of the day's quota).
 func checkYouTube(ctx context.Context, s *gs, value string) setup.Result {
+	r, _, _ := youTube(ctx, s, value)
+	return r
+}
+
+// youTube: checkYouTube with YouTube's answer (its status, 0: not reachable, and its body) for a key just made
+func youTube(ctx context.Context, s *gs, value string) (setup.Result, int, []byte) {
 	k, given := setup.KeyOr(value, s.P.YouTube)
 	if k == "" {
-		return setup.Missing("the YouTube key", s.P.YouTube)
+		return setup.Missing("the YouTube key", s.P.YouTube), 0, nil
 	}
 	code, b, err := s.Get(ctx, s.E.YouTube+"/videoCategories?part=id&regionCode=US", map[string]string{"x-goog-api-key": k})
 	switch {
 	case err != nil:
-		return setup.Result{Detail: "YouTube is not reachable: " + err.Error()}
+		return setup.Result{Detail: "YouTube is not reachable: " + err.Error()}, 0, nil
 	case code == 200:
-		return setup.Result{OK: true, Detail: setup.Answers(given, "YouTube key")}
+		return setup.Result{OK: true, Detail: setup.Answers(given, "YouTube key")}, code, b
 	}
 	r := setup.Result{Detail: "YouTube refused the key: " + setup.GoogleError(code, b),
 		Hint: "Google refused that key for YouTube. Check that the YouTube Data API is enabled in the project, and that the key's restriction allows it."}
 	if strings.Contains(string(b), "SERVICE_DISABLED") || strings.Contains(string(b), "has not been used") {
 		r.Hint = "The YouTube Data API is not enabled in that key's project yet. Enable it, wait a minute, and check again."
 	}
-	return r
+	return r, code, b
 }
 
 // googleStatus: each part the chosen services need, as it is now (her setup's Google row): the sign-in ("signed in
@@ -222,12 +229,14 @@ func googleStatus(ctx context.Context, s *gs) setup.Result {
 			ok = false
 		}
 	}
-	made := false // her keys made in the person's projects (said even once Gemini no longer needs choosing)
+	var each []setup.Part // per part: her keys, her services (ready, not ready yet, refused)
+	made := false         // her keys made in the person's projects (said even once Gemini no longer needs choosing)
 	if t := s.store().Token(); t != nil && len(t.Projects) > 0 {
 		made = true
 	}
 	if s.needsCloud() || made { // her keys (made in the person's projects; an older install's own)
 		r := s.keysWork(ctx)
+		each = append(each, r.Parts...)
 		d := r.Detail
 		if t := s.store().Token(); r.OK && t != nil && len(t.Projects) > 0 {
 			var ids []string
@@ -251,6 +260,7 @@ func googleStatus(ctx context.Context, s *gs) setup.Result {
 			ok = false
 		default:
 			r := s.googleAPIs(ctx)
+			each = append(each, r.Parts...)
 			parts = append(parts, "services: "+strings.TrimPrefix(strings.TrimPrefix(r.Detail, "my Google account works: "), "my Google account ("+accountOf(t)+") works: "))
 			ok = ok && r.OK
 		}
@@ -258,7 +268,7 @@ func googleStatus(ctx context.Context, s *gs) setup.Result {
 	if len(parts) == 0 {
 		return setup.Result{Detail: "no Google service chosen"}
 	}
-	return setup.Result{OK: ok, Detail: strings.Join(parts, "; ")}
+	return setup.Result{OK: ok, Detail: strings.Join(parts, "; "), Parts: each}
 }
 
 func accountOf(t *creds.Token) string {

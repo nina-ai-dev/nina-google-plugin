@@ -118,7 +118,7 @@ func phone(t *testing.T, scope string) (*setup.Setup, *cloud, *httptest.Server, 
 	g.ClientID, g.ClientFiles = "nina-id.apps.googleusercontent.com", []string{nc}
 	c, srv := newCloud(t)
 	g.CloudBase = map[string]string{"cloudresourcemanager": srv.URL, "serviceusage": srv.URL, "apikeys": srv.URL}
-	g.CloudPoll, g.CloudRetry = time.Millisecond, time.Second
+	g.CloudPoll, s.Waits = time.Millisecond, []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}
 	ui := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { // Google's userinfo: the token's account
 		email := "ana@example.com"
 		if e, ok := tokenEmails.Load(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")); ok {
@@ -424,4 +424,141 @@ func TestHerGoogleRowFollows(t *testing.T) {
 		last = d
 		return st["ok"] == true && strings.Contains(d, "keys in your projects nina-voice-") && strings.Contains(d, "nina-tasks-") && strings.Contains(d, "services: ")
 	}, &last)
+}
+
+// tclock is a test's Sleeper for her setup: each wait recorded (the cloud step's goroutine too), none waited.
+type tclock struct {
+	mu    sync.Mutex
+	waits []time.Duration
+}
+
+func (c *tclock) sleep(ctx context.Context, d time.Duration) error {
+	c.mu.Lock()
+	c.waits = append(c.waits, d)
+	c.mu.Unlock()
+	return ctx.Err()
+}
+
+func (c *tclock) total() (t time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, w := range c.waits {
+		t += w
+	}
+	return t
+}
+
+// The maintainer, 2026-12-08 (a glitch enrolling the spouse: her setup went on before Google had settled what it had
+// just made). Her keys just enrolled answer API_KEY_INVALID twice each, then work; her Calendar answers SERVICE_DISABLED
+// twice (just turned on in her new tasks project), then works; her Tasks never settles; her Photos refuses for good
+// (a scope). The cloud step tries each again three times at most (2 s, 5 s, 10 s), the refusal not at all, and says
+// per service what is ready and what is not yet: done (her keys work), Tasks "not ready yet", Photos refused; no key
+// in what is said.
+func TestTheSpousesNewProjectSettles(t *testing.T) {
+	scope := strings.Join(append(Scopes, cloudPlatform), " ")
+	s, _, _, _, said := phone(t, scope)
+	var mu sync.Mutex
+	calls := map[string]int{}
+	g := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		p := r.URL.Path
+		gerr := func(code int, status, reason, msg string) {
+			w.WriteHeader(code)
+			fmt.Fprintf(w, `{"error":{"code":%d,"status":%q,"message":%q,"details":[{"reason":%q}]}}`, code, status, msg, reason)
+		}
+		switch {
+		case p == "/gemini/v1beta/models":
+			k := r.Header.Get("x-goog-api-key")
+			if calls[k]++; calls[k] <= 2 {
+				gerr(400, "INVALID_ARGUMENT", "API_KEY_INVALID", "API key not valid. Please pass a valid API key.")
+				return
+			}
+			fmt.Fprint(w, `{"models":[]}`)
+		case strings.HasPrefix(p, "/google/calendar/"):
+			if calls["calendar"]++; calls["calendar"] <= 2 {
+				gerr(403, "PERMISSION_DENIED", "SERVICE_DISABLED", "Google Calendar API has not been used in project nina-tasks before or it is disabled. If you enabled this API recently, wait a few minutes")
+				return
+			}
+			fmt.Fprint(w, `{"items":[]}`)
+		case strings.HasPrefix(p, "/google/tasks/"):
+			calls["tasks"]++
+			gerr(403, "PERMISSION_DENIED", "SERVICE_DISABLED", "Google Tasks API has not been used in project nina-tasks before or it is disabled.")
+		case strings.HasPrefix(p, "/google/photos/"):
+			calls["photos"]++
+			gerr(403, "PERMISSION_DENIED", "ACCESS_TOKEN_SCOPE_INSUFFICIENT", "Request had insufficient authentication scopes.")
+		default:
+			t.Errorf("unexpected %s", p)
+			w.WriteHeader(404)
+		}
+	}))
+	defer g.Close()
+	s.E.Gemini, s.E.Google = g.URL+"/gemini", g.URL+"/google"
+	var cl tclock
+	s.Sleep, s.Waits = cl.sleep, nil // setup.Settle's waits, recorded, not waited
+	do(t, s, "setup_add", s.KeysGuide())
+	do(t, s, "setup_next", "")
+	signIn(t, s)
+	do(t, s, "setup_next", "")
+	r := waitResult(t, s)
+	parts := map[string]map[string]any{}
+	for _, p := range r["parts"].([]any) {
+		m := p.(map[string]any)
+		parts[fmt.Sprint(m["id"])] = m
+	}
+	for id, want := range map[string]string{"voice_key": "ok 3", "tasks_key": "ok 3", "calendar": "ok 3", "tasks": "later 4", "photos": "refused 1"} {
+		p := parts[id]
+		got := "refused"
+		if p["ok"] == true {
+			got = "ok"
+		} else if p["later"] == true {
+			got = "later"
+		}
+		if got += fmt.Sprintf(" %v", p["tries"]); got != want {
+			t.Errorf("%s: %s, want %s (%v)", id, got, want, p)
+		}
+	}
+	d := fmt.Sprint(r["detail"])
+	if r["ok"] != true || !strings.Contains(d, "Tasks is not ready yet: Google is still turning it on") || !strings.Contains(d, "Photos refused me") ||
+		!strings.Contains(d, "Calendar") {
+		t.Fatalf("the cloud step: %v", r)
+	}
+	// her keys 2+5 s each, Calendar 2+5 s, Tasks 2+5+10 s, Photos none: 38 s, never waited here (her row's own check,
+	// right after, may add its own)
+	if w := cl.total(); w < 38*time.Second {
+		t.Errorf("waited %v", w)
+	}
+	cl.mu.Lock()
+	for _, w := range cl.waits {
+		if w != 2*time.Second && w != 5*time.Second && w != 10*time.Second {
+			t.Errorf("a wait of %v", w)
+		}
+	}
+	cl.mu.Unlock()
+	if !strings.Contains(said(), "Google is still turning on Tasks") {
+		t.Errorf("said: %s", said())
+	}
+	b, _ := json.Marshal(view(s))
+	if strings.Contains(string(b), goodKey) || strings.Contains(string(b), newKey) || strings.Contains(said(), newKey) {
+		t.Error("a key in her setup's state or her words")
+	}
+}
+
+// Long after her projects were made (not fresh), a refusal is said at once: one call, no wait (an API turned off
+// stays off; her start's checks are not held up).
+func TestNotFreshNoWaits(t *testing.T) {
+	s, _, _, _, _ := phone(t, "")
+	var cl tclock
+	s.Sleep, s.Waits = cl.sleep, nil
+	os.WriteFile(s.P.GeminiTasks, []byte("AIza-bad\n"), 0o600)
+	gOf[s].Choose([]string{"calendar", "gemini"})
+	if r := gOf[s].on(s).keysWork(context.Background()); r.OK || cl.total() != 0 {
+		t.Fatalf("a bad key, not fresh: %v, waited %v", r, cl.total())
+	}
+	gOf[s].cloud.mu.Lock()
+	gOf[s].cloud.made = time.Now()
+	gOf[s].cloud.mu.Unlock()
+	if r := gOf[s].on(s).keysWork(context.Background()); r.OK || cl.total() != 17*time.Second {
+		t.Fatalf("CONTROL: fresh: %v, waited %v", r, cl.total())
+	}
 }

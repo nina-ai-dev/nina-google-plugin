@@ -33,9 +33,13 @@ type APIError struct {
 	Status, Message string
 	Reason          string
 	Violations      []string
+	call            string // the HTTP status line, for Client's calls (their error said as it always was)
 }
 
 func (e *APIError) Error() string {
+	if e.call != "" { // a Calendar, Tasks or Photos call's (Client.call)
+		return fmt.Sprintf("google: %s %s: %s %s", e.Method, e.URL, e.call, e.Message)
+	}
 	if e.Message != "" {
 		return fmt.Sprintf("%s %s: %d %s: %s", e.Method, e.URL, e.Code, e.Status, e.Message)
 	}
@@ -107,40 +111,88 @@ func reasonOf(err error) string {
 	return err.Error()
 }
 
-// transient: a refusal worth another try a little later (a project or an API just made is not everywhere yet)
-func transient(err error) bool {
+// Settle: the waits before each try again of a call that depends on what was just made (a project, its APIs, a key):
+// three retries, 2 s, 5 s, 10 s (nina-live setup.Settle; the maintainer, 2026-12-08). Each operation is polled to done
+// first: what is left is Google's propagation of the new project's owner and of the service's state, seen live at 1
+// to 3 s (2026-12-05), "a few minutes" in Google's words at worst: past these the step says what is not ready yet,
+// and Check runs it again (nothing made twice: her projects remembered, her keys found by their names).
+var Settle = []time.Duration{2 * time.Second, 5 * time.Second, 10 * time.Second}
+
+// Refused: a refusal waiting does not change (said at once): the terms not accepted, the sign-in (401, a scope not
+// granted, consent withdrawn), billing, a quota spent (not a per-minute rate), a bad request.
+func Refused(err error) bool {
 	var e *APIError
-	if !errors.As(err, &e) || TermsNotAccepted(err) {
+	if !errors.As(err, &e) {
+		return false
+	}
+	if TermsNotAccepted(err) {
+		return true
+	}
+	switch e.Reason {
+	case "ACCESS_TOKEN_SCOPE_INSUFFICIENT", "BILLING_DISABLED", "ACCESS_TOKEN_EXPIRED", "CREDENTIALS_MISSING":
+		return true
+	}
+	m := strings.ToLower(e.Message)
+	switch {
+	case e.Code == 401, strings.Contains(m, "insufficient authentication scopes"), strings.Contains(m, "billing"),
+		strings.Contains(m, "consent"):
+		return true
+	case e.Code == 429 || e.Status == "RESOURCE_EXHAUSTED":
+		return e.Reason != "RATE_LIMIT_EXCEEDED" && !strings.Contains(m, "per minute") && !strings.Contains(m, "rate")
+	case e.Code == 400:
+		return e.Reason != "API_KEY_INVALID"
+	}
+	return false
+}
+
+// Settling: a refusal Google gives while what was just made settles (403 a project's owner or a service not
+// everywhere yet, SERVICE_DISABLED, 404 not seen yet; a per-minute rate; 5xx): worth another try a little later.
+func Settling(err error) bool {
+	var e *APIError
+	if !errors.As(err, &e) || Refused(err) {
 		return false
 	}
 	return e.Code == 403 || e.Code == 404 || e.Code == 429 || e.Code >= 500
 }
 
-// retry calls f until it works, fails for good, or RetryFor is over.
-func (k *KeyMaker) retry(ctx context.Context, f func() error) error {
-	until := k.RetryFor
-	if until == 0 {
-		until = 90 * time.Second
+// Sleeper waits d, or less when ctx ends first (its error then).
+type Sleeper func(ctx context.Context, d time.Duration) error
+
+func sleep(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
 	}
-	deadline := time.Now().Add(until)
-	wait := k.Poll
-	if wait == 0 {
-		wait = 2 * time.Second
+}
+
+// retry calls f; while it fails Settling, it waits each of k.Waits (nil: Settle) and calls it again: three retries
+// at most. A real refusal is returned at once.
+func (k *KeyMaker) retry(ctx context.Context, what string, f func() error) error {
+	waits, sl := k.Waits, k.Sleep
+	if waits == nil {
+		waits = Settle
 	}
-	for {
-		err := f()
-		if err == nil || !transient(err) || time.Now().After(deadline) {
+	if sl == nil {
+		sl = sleep
+	}
+	err := f()
+	for _, w := range waits {
+		if err == nil || !Settling(err) {
 			return err
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(wait):
+		if k.Logf != nil {
+			k.Logf("google: %s not ready yet (%s): again in %v", what, reasonOf(err), w)
 		}
-		if wait < 10*time.Second && k.Poll == 0 {
-			wait *= 2
+		if e := sl(ctx, w); e != nil {
+			return err
 		}
+		err = f()
 	}
+	return err
 }
 
 // Project is one of the person's Google Cloud projects.
@@ -178,13 +230,18 @@ func (k *KeyMaker) FindProjects(ctx context.Context, role string) ([]Project, er
 
 // GetProject is a project by its id (nil: not there, not hers, or being deleted).
 func (k *KeyMaker) GetProject(ctx context.Context, id string) (*Project, error) {
-	var p Project
-	err := k.do(ctx, "GET", k.base("cloudresourcemanager")+"/v3/projects/"+url.PathEscape(id), nil, &p)
+	p, err := k.getProject(ctx, id)
 	var e *APIError
 	if errors.As(err, &e) && (e.Code == 403 || e.Code == 404) {
 		return nil, nil
 	}
-	if err != nil {
+	return p, err
+}
+
+// getProject: GetProject with Google's refusal kept (403, 404: not seen, not hers or not there); nil: not active
+func (k *KeyMaker) getProject(ctx context.Context, id string) (*Project, error) {
+	var p Project
+	if err := k.do(ctx, "GET", k.base("cloudresourcemanager")+"/v3/projects/"+url.PathEscape(id), nil, &p); err != nil {
 		return nil, err
 	}
 	if p.State != "" && p.State != "ACTIVE" {
@@ -230,13 +287,26 @@ func (k *KeyMaker) CreateProject(ctx context.Context, role, display string) (Pro
 		if err != nil {
 			return Project{}, err
 		}
-		if op, err = k.wait(ctx, "cloudresourcemanager", "v3", op); err != nil {
-			return Project{}, err
+		// made from here on: its id returned even on a failure further on (her setup remembers it: Check asks for it
+		// by id, never makes a second one)
+		made := Project{ProjectID: id, DisplayName: display, Labels: map[string]string{Label: role}}
+		if err := k.retry(ctx, "the project "+id+"'s creation", func() (err error) {
+			op, err = k.wait(ctx, "cloudresourcemanager", "v3", op)
+			return err
+		}); err != nil {
+			return made, err
 		}
 		var p Project
 		json.Unmarshal(op.Response, &p)
 		if p.ProjectID == "" {
 			p.ProjectID = id
+		}
+		// done, but not yet everywhere: the steps after it (its APIs, its keys) wait until Google shows it to its owner
+		if err := k.retry(ctx, "the project "+id, func() error {
+			_, err := k.getProject(ctx, id)
+			return err
+		}); err != nil && k.Logf != nil {
+			k.Logf("google: the project %s is made but not seen yet (%s): its next steps wait in turn", id, reasonOf(err))
 		}
 		return p, nil
 	}
@@ -248,8 +318,15 @@ func (k *KeyMaker) CreateProject(ctx context.Context, role, display string) (Pro
 // else a new one. made: it was made now.
 func (k *KeyMaker) EnsureProject(ctx context.Context, role, display, known, keyName string) (p Project, made bool, err error) {
 	if known != "" {
-		got, err := k.GetProject(ctx, known)
-		if err != nil {
+		// a project remembered may be one made a moment ago, not seen yet (403, 404): asked again before it is called
+		// gone (gone too early, the lagging search would make a second one)
+		var got *Project
+		err := k.retry(ctx, "the project "+known, func() (err error) {
+			got, err = k.getProject(ctx, known)
+			return err
+		})
+		var e *APIError
+		if err != nil && !(errors.As(err, &e) && (e.Code == 403 || e.Code == 404)) {
 			return Project{}, false, err
 		}
 		if got != nil {
@@ -266,13 +343,13 @@ func (k *KeyMaker) EnsureProject(ctx context.Context, role, display, known, keyN
 	switch len(found) {
 	case 0:
 		n, err := k.CreateProject(ctx, role, display)
-		return n, err == nil, err
+		return n, n.ProjectID != "", err // made, even when a step after its creation failed
 	case 1:
 		return found[0], false, nil
 	}
 	sort.SliceStable(found, func(i, j int) bool { return found[i].CreateTime < found[j].CreateTime })
 	for _, c := range found {
-		if (&KeyMaker{HTTP: k.HTTP, Token: k.Token, Project: c.ProjectID, Poll: k.Poll, Base: k.Base, Logf: k.Logf}).hasKey(ctx, keyName) {
+		if (&KeyMaker{HTTP: k.HTTP, Token: k.Token, Project: c.ProjectID, Poll: k.Poll, Base: k.Base, Waits: k.Waits, Sleep: k.Sleep, Logf: k.Logf}).hasKey(ctx, keyName) {
 			return c, false, nil
 		}
 	}
@@ -306,8 +383,9 @@ type Provision struct {
 	HTTP  *http.Client
 	Poll  time.Duration
 	Base  map[string]string
-	// RetryFor: KeyMaker's (0: 90 s)
-	RetryFor time.Duration
+	// Waits, Sleep: KeyMaker's (nil: Settle, a real sleep)
+	Waits []time.Duration
+	Sleep Sleeper
 	// TasksAPIs: what the tasks project enables beyond Gemini (the Workspace APIs the person chose: their quota there)
 	TasksAPIs []string
 	// YouTube: a YouTube Data API key too, in the tasks project
@@ -347,18 +425,18 @@ func (p *Provision) Run(ctx context.Context) (Provisioned, error) {
 		}
 	}
 	km := func(project string) *KeyMaker {
-		return &KeyMaker{HTTP: p.HTTP, Token: p.Token, Project: project, Poll: p.Poll, Base: p.Base, RetryFor: p.RetryFor, Logf: p.Logf}
+		return &KeyMaker{HTTP: p.HTTP, Token: p.Token, Project: project, Poll: p.Poll, Base: p.Base, Waits: p.Waits, Sleep: p.Sleep, Logf: p.Logf}
 	}
 	none := km("")
 	var voice *Project
 	if !p.NoVoice {
 		say("finding or making the voice project")
 		v, made, err := none.EnsureProject(ctx, "voice", "Nina voice", p.Known["voice"], VoiceKeyName)
+		if p.Remember != nil && v.ProjectID != "" { // even when a step after its creation failed: Check finds it by id
+			p.Remember("voice", v.ProjectID)
+		}
 		if err != nil {
 			return out, fmt.Errorf("the voice project: %w", err)
-		}
-		if p.Remember != nil {
-			p.Remember("voice", v.ProjectID)
 		}
 		if made {
 			out.Made = append(out.Made, v.ProjectID)
@@ -367,11 +445,11 @@ func (p *Provision) Run(ctx context.Context) (Provisioned, error) {
 	}
 	say("finding or making the tasks project")
 	tasks, made, err := none.EnsureProject(ctx, "tasks", "Nina tasks", p.Known["tasks"], TasksKeyName)
+	if p.Remember != nil && tasks.ProjectID != "" {
+		p.Remember("tasks", tasks.ProjectID)
+	}
 	if err != nil {
 		return out, fmt.Errorf("the tasks project: %w", err)
-	}
-	if p.Remember != nil {
-		p.Remember("tasks", tasks.ProjectID)
 	}
 	if made {
 		out.Made = append(out.Made, tasks.ProjectID)

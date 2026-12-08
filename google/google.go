@@ -137,11 +137,9 @@ func (c *Client) call(ctx context.Context, method, u string, body, out any) erro
 		return err
 	}
 	if code >= 300 {
-		var e struct {
-			Error struct{ Message string } `json:"error"`
-		}
-		json.Unmarshal(rb, &e)
-		return fmt.Errorf("google: %s %s: %s %s", method, strings.SplitN(u, "?", 2)[0], status, e.Error.Message)
+		e := apiError(method, u, code, rb).(*APIError)
+		e.call = status // said as before: "google: GET URL: 403 Forbidden message"
+		return e
 	}
 	if out != nil && len(rb) > 0 {
 		return json.Unmarshal(rb, out)
