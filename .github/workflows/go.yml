@@ -4,7 +4,7 @@
 name: go
 on:
   push:
-    branches: [main, 'ci-*']
+    branches: [main, 'ci-*', 'unify/*']
   pull_request:
   workflow_dispatch:
 permissions:
@@ -32,3 +32,27 @@ jobs:
         working-directory: nina-google-plugin
       - run: go test -race -count=1 ./...
         working-directory: nina-google-plugin
+  module:   # the module as Nina loads it: its tests without cgo, built with TinyGo as the release does; its size in the log
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version-file: go.mod}
+      - run: CGO_ENABLED=0 go test ./gmod && GOOS=wasip1 GOARCH=wasm go vet ./cmd/nina-google-module
+      - name: deps (no frameworks in the module)
+        run: |
+          bad=$(GOOS=wasip1 GOARCH=wasm go list -deps ./cmd/nina-google-module | grep -xE 'fmt|reflect|os|encoding/json|net/http|net/url|encoding/hex|encoding/base64' || true)
+          [ -z "$bad" ] || { echo "the module links $bad"; exit 1; }
+      - name: tinygo
+        run: | # TinyGo 0.45.0 (its release on GitHub, checked against its digest), as release.yml
+          curl -fsSL -o tinygo.tgz https://github.com/tinygo-org/tinygo/releases/download/v0.45.0/tinygo0.45.0.linux-amd64.tar.gz
+          echo "a8557e525b8b125b02ca52b6ece5ec3bd9bda8e6d9a04321a3b3a9c5c82bc8a8  tinygo.tgz" | sha256sum -c
+          mkdir -p "$RUNNER_TEMP/tinygo" && tar -xzf tinygo.tgz -C "$RUNNER_TEMP/tinygo" --strip-components=1 && rm tinygo.tgz
+          echo "$RUNNER_TEMP/tinygo/bin" >> "$GITHUB_PATH"
+      - name: sizes
+        run: |
+          tinygo build -target=wasip1 -buildmode=c-shared -no-debug -opt=z -o nina-google.wasm ./cmd/nina-google-module
+          GOOS=wasip1 GOARCH=wasm go build -buildmode=c-shared -trimpath -ldflags "-s -w" -o nina-google-go.wasm ./cmd/nina-google-module
+          ls -l nina-google.wasm nina-google-go.wasm
+          echo "### nina-google.wasm: $(stat -c %s nina-google.wasm) bytes (TinyGo), $(stat -c %s nina-google-go.wasm) (Go)" >> "$GITHUB_STEP_SUMMARY"

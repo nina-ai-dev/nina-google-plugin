@@ -8,8 +8,8 @@ package main
 
 import (
 	"errors"
-	"os"
 	"runtime"
+	"syscall"
 	"time"
 	"unsafe"
 
@@ -96,6 +96,9 @@ func hostMCP(reqP, reqN, outP, outCap uint32) int32
 //go:wasmimport nina data_get
 func hostDataGet(nameP, nameN, outP, outCap uint32) int32
 
+//go:wasmimport nina token
+func hostToken(specP, specN, outP, outCap uint32) int32
+
 //go:wasmimport nina http_relay
 func hostRelay(fromP, fromN, toP, toN, outP, outCap uint32) int64
 
@@ -149,6 +152,12 @@ func (host) DataGet(name string, o []byte) (int, error) {
 	return result(n, o)
 }
 
+func (host) Token(spec string, o []byte) (int, error) {
+	n := hostToken(sptr(spec), uint32(len(spec)), ptr(o), n32(o))
+	runtime.KeepAlive(spec)
+	return result(n, o)
+}
+
 func (host) Relay(from, to, o []byte) (int, int, error) {
 	r := hostRelay(ptr(from), n32(from), ptr(to), n32(to), ptr(o), n32(o))
 	runtime.KeepAlive(from)
@@ -170,4 +179,4 @@ func (host) Tell(action string, arg []byte) error {
 
 func (host) Log(line string) { hostLog(sptr(line), uint32(len(line))); runtime.KeepAlive(line) }
 
-func (host) Env(key string) string { return os.Getenv(key) }
+func (host) Env(key string) string { v, _ := syscall.Getenv(key); return v }

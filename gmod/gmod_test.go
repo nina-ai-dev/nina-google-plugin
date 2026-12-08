@@ -24,6 +24,21 @@ type fake struct {
 	logs  []string
 	env   map[string]string
 	now   time.Time
+	// Nina's sign-in: the access token she gives ("" none held), what it was asked (specs), the files it read (read);
+	// renewTo: her next token when asked to renew
+	access, renewTo string
+	specs, read     []string
+}
+
+func (f *fake) Token(spec string, out []byte) (int, error) {
+	f.specs = append(f.specs, spec)
+	if f.access == "" {
+		return 0, errors.New("token: not signed in to Google")
+	}
+	if spec == "google renew" && f.renewTo != "" {
+		f.access = f.renewTo
+	}
+	return copy(out, f.access), nil
 }
 
 func (f *fake) HTTP(req, out []byte) (int, int, error) {
@@ -114,7 +129,10 @@ func (f *fake) MCP(req, out []byte) (int, error) {
 	return copy(out, b), nil
 }
 
-func (f *fake) DataGet(name string, out []byte) (int, error) { return copy(out, f.files[name]), nil }
+func (f *fake) DataGet(name string, out []byte) (int, error) {
+	f.read = append(f.read, name)
+	return copy(out, f.files[name]), nil
+}
 
 func (f *fake) Relay(from, to, out []byte) (int, int, error) {
 	st, n, err := f.HTTP(from, out)
@@ -141,13 +159,11 @@ func google(t *testing.T) (*httptest.Server, *[]string) {
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		seen = append(seen, r.Method+" "+r.URL.Path+"?"+r.URL.RawQuery+" "+r.Header.Get("Authorization")+" "+string(b))
+		if r.Header.Get("Authorization") == "Bearer stale" { // a token Google no longer takes
+			http.Error(w, `{"error":{"message":"Request had invalid authentication credentials."}}`, 401)
+			return
+		}
 		switch r.URL.Path {
-		case "/token":
-			if !strings.Contains(string(b), "refresh_token=rt%2F1") || !strings.Contains(string(b), "client_id=cid") {
-				http.Error(w, `{"error":"invalid_grant","error_description":"bad"}`, 400)
-				return
-			}
-			w.Write([]byte(`{"access_token":"at1","expires_in":3599}`))
 		case "/yt/search":
 			if r.URL.Query().Get("type") == "playlist" {
 				w.Write([]byte(`{"items":[{"id":{"playlistId":"PLx"},"snippet":{"title":"Rain sounds"}}]}`))
@@ -189,11 +205,11 @@ func google(t *testing.T) (*httptest.Server, *[]string) {
 
 func setup(t *testing.T) (*G, *fake, *[]string) {
 	srv, seen := google(t)
-	f := &fake{t: t, files: map[string]string{tokenFile: `{"client_id":"cid","client_secret":"cs","refresh_token":"rt/1"}`},
+	f := &fake{t: t, access: "at1", files: map[string]string{"google-token.json": `{"client_id":"cid","client_secret":"cs","refresh_token":"rt/1"}`},
 		env: map[string]string{"NINA_PLUGIN_CONFIG": `{"youtube_key":"yk","playlists":"Morning=PLm, jazz = PLj","list":"Groceries"}`},
 		now: time.Date(2026, 12, 5, 16, 30, 0, 0, time.FixedZone("", 2*3600)), tools: map[string]func(map[string]any) (any, error){}}
 	g := New(f)
-	g.TokenURL, g.YouTubeURL, g.PhotosURL, g.PickerURL = srv.URL+"/token", srv.URL+"/yt", srv.URL+"/photos", srv.URL+"/picker"
+	g.YouTubeURL, g.PhotosURL, g.PickerURL = srv.URL+"/yt", srv.URL+"/photos", srv.URL+"/picker"
 	lists := func(map[string]any) (any, error) {
 		return map[string]any{"taskLists": []any{map[string]any{"id": "L1", "title": "My Tasks"}, map[string]any{"id": "L2", "title": "Groceries"}}}, nil
 	}
@@ -235,8 +251,8 @@ func setup(t *testing.T) (*G, *fake, *[]string) {
 	return g, f, seen
 }
 
-// Its tools answer as its process did, through Nina's facilities: the person's token fetched once and used on every
-// server, Gmail in the stateless form, her local time with her zone's name, her agenda's and screen's JSON shapes.
+// Its tools answer as its process did, through Nina's facilities: the person's access token Nina's (her token
+// facility; the module never reads the sign-in) on every server, Gmail in the stateless form, her local time with her zone's name, her agenda's and screen's JSON shapes.
 // CONTROLS: a task not on the list is not removed; mail Gmail withheld is said, not "no mail"; a sign-in missing is
 // said; a tool it has not is a failure.
 func TestItsToolsAnswerAsTheProcessDid(t *testing.T) {
@@ -293,8 +309,13 @@ func TestItsToolsAnswerAsTheProcessDid(t *testing.T) {
 		}
 	}
 	all := strings.Join(*seen, "\n")
-	if strings.Count(all, "POST /token") != 1 {
-		t.Errorf("the token fetched more than once:\n%s", all)
+	if strings.Contains(all, "/token") || strings.Contains(all, "rt/1") || strings.Contains(strings.Join(f.read, " "), "google-token.json") {
+		t.Errorf("the module reached for the sign-in itself (read %v):\n%s", f.read, all)
+	}
+	for _, s := range f.specs {
+		if s != "google" {
+			t.Errorf("asked Nina for %q", s)
+		}
 	}
 	for _, want := range []string{"&key=yk", "GET /base/m1=d? Bearer at1", "POST /photos/uploads? Bearer at1 JPEG",
 		`POST /photos/albums? Bearer at1 {"album":{"title":"Nina"}}`, `{"albumId":"al2","newMediaItems":[{"simpleMediaItem":{"uploadToken":"up-sea.jpg-JPEG","fileName":"sea.jpg"}}]}`,
@@ -305,8 +326,28 @@ func TestItsToolsAnswerAsTheProcessDid(t *testing.T) {
 	}
 
 	g2 := New(&fake{t: t, files: map[string]string{}, env: map[string]string{}})
-	if _, err := g2.Tool("google_tasks", []byte(`{}`)); err == nil || !strings.Contains(err.Error(), "no Google sign-in yet") {
+	if _, err := g2.Tool("google_tasks", []byte(`{}`)); err == nil || !strings.Contains(err.Error(), "not signed in to Google") {
 		t.Errorf("CONTROL: no sign-in: %v", err)
+	}
+}
+
+// The person's sign-in is Nina's: the module asks her for an access token, and when Google refuses one it asks her for
+// a new one, once, and calls again. CONTROL: a new one refused too is said, not tried for ever.
+func TestARefusedTokenIsRenewedByNina(t *testing.T) {
+	g, f, seen := setup(t)
+	f.access, f.renewTo = "stale", "at1"
+	if got, err := g.Tool("nina_photos_new", []byte(`{}`)); err != nil || !strings.Contains(got, "ps1") {
+		t.Fatalf("a picking with a stale token: %q %v", got, err)
+	}
+	if strings.Join(f.specs, ",") != "google,google renew" {
+		t.Errorf("asked Nina: %v", f.specs)
+	}
+	if all := strings.Join(*seen, "\n"); strings.Count(all, "POST /picker/sessions") != 2 || !strings.Contains(all, "Bearer at1") {
+		t.Errorf("Google saw:\n%s", all)
+	}
+	f.access, f.renewTo = "stale", "stale"
+	if _, err := g.Tool("nina_photos_new", []byte(`{}`)); err == nil || !strings.Contains(err.Error(), "401") {
+		t.Errorf("CONTROL: still refused: %v", err)
 	}
 }
 
@@ -337,7 +378,7 @@ func TestHerWorldIsToldWhatIsComing(t *testing.T) {
 		t.Errorf("told again before its period: %d", len(f.told))
 	}
 	g2 := New(&fake{t: t, files: map[string]string{}, env: map[string]string{}})
-	if l := g2.Lines(); len(l) != 1 || !strings.Contains(l[0][1], "no Google sign-in yet") {
+	if l := g2.Lines(); len(l) != 1 || !strings.Contains(l[0][1], "not signed in to Google") {
 		t.Errorf("CONTROL: %v", l)
 	}
 }

@@ -3,7 +3,7 @@
 # person's own project in Google's personal mode. Parts not yet here say where they live.
 name: google-services
 kind: full
-version: 0.7.0
+version: 0.8.0
 line: "Google: one search across your Gmail, Drive, Calendar and Chat; her Calendar, Tasks and Gmail (through Google's MCP servers), YouTube on her screen, photos into her albums"
 domains: [agenda]               # domains/<pkg>; images in domains/images.golden
 composed_in: [devices, workspaces/live/domains]   # nina-narratives
@@ -12,10 +12,13 @@ module:                         # a WASM module in Nina's own process, on her co
   wasm: nina-google.wasm        # cmd/nina-google-module, package gmod): Google is reached only through Google's own
   mcp: true                     # Workspace MCP servers, by her MCP client (the mcp facility; the user, 2026-12-04:
                                 # "Google MCP to all services is our new foundation"): Workspace search (Gmail, Drive,
-                                # Calendar, Chat at once), Calendar, Tasks, Gmail (read, drafts; never sent). Its sign-in:
-                                # google-token.json in its data folder (nina-google-auth's file). Outside MCP, only what has
-                                # no MCP server: YouTube (its Data API key) and Google Photos' Picker (photos relayed by Nina).
-                                # Its release carries nina-google.wasm. The old process (cmd/nina-google) is kept as source.
+                                # Calendar, Chat at once), Calendar, Tasks, Gmail (read, drafts; never sent). Outside MCP, only
+                                # what has no MCP server: YouTube (its Data API key) and Google Photos' Picker (photos relayed
+                                # by Nina). Its release carries nina-google.wasm. The old process (cmd/nina-google) is kept as
+                                # source. Needs a Nina with the token facility (nina-live s-231fe072: plugin-unification.md).
+  signin: [google]              # its sign-in is Nina's (her token facility): access tokens only; the refresh token, the
+                                # client and a phone's Google Play sign-in stay in her, and google-token.json in its data
+                                # folder (nina-google-auth's file, put there as before) is hers to read, not the module's
   media: [videos, photos]
   tools:
     - name: google_calendar_events

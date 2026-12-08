@@ -11,14 +11,12 @@ import (
 type G struct {
 	H Host
 	// the endpoints (tests: a fake's)
-	TokenURL, CalendarURL, TasksURL, GmailURL, SearchURL, YouTubeURL, PhotosURL, PickerURL string
-	Calendar, List                                                                         string            // what her tools read and write (its settings)
-	YouTubeKey                                                                             string            // its settings' youtube_key, else youtube.key in its data folder
-	Playlists                                                                              map[string]string // her own: name → id
-	Every                                                                                  time.Duration     // her world's lines, this often (5 min)
+	CalendarURL, TasksURL, GmailURL, SearchURL, YouTubeURL, PhotosURL, PickerURL string
+	Calendar, List                                                               string            // what her tools read and write (its settings)
+	YouTubeKey                                                                   string            // its settings' youtube_key, else youtube.key in its data folder
+	Playlists                                                                    map[string]string // her own: name → id
+	Every                                                                        time.Duration     // her world's lines, this often (5 min)
 
-	access   string
-	until    time.Time
 	lists    []List
 	listAt   time.Time
 	nextPush time.Time
@@ -27,7 +25,7 @@ type G struct {
 // New is the plugin on Google's own endpoints, its settings read (NINA_PLUGIN_CONFIG: youtube_key, playlists,
 // calendar, list).
 func New(h Host) *G {
-	g := &G{H: h, TokenURL: "https://oauth2.googleapis.com/token", CalendarURL: CalendarURL, TasksURL: TasksURL, GmailURL: GmailURL,
+	g := &G{H: h, CalendarURL: CalendarURL, TasksURL: TasksURL, GmailURL: GmailURL,
 		SearchURL: SearchURL, YouTubeURL: "https://www.googleapis.com/youtube/v3", PhotosURL: "https://photoslibrary.googleapis.com/v1",
 		PickerURL: "https://photospicker.googleapis.com/v1", Calendar: "primary", List: "@default", Every: 5 * time.Minute,
 		Playlists: map[string]string{}}

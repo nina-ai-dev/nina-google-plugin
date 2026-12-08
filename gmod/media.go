@@ -82,6 +82,13 @@ func (g *G) api(method, u string, body []byte) (doc, error) {
 		head = append(head, "Content-Type: application/json")
 	}
 	status, b, err := g.get(head, body)
+	if err == nil && status == 401 { // the token refused: a new one from her, once
+		if tok, err = g.renew(); err != nil {
+			return doc{}, err
+		}
+		head[1] = "Authorization: Bearer " + tok
+		status, b, err = g.get(head, body)
+	}
 	if err != nil {
 		return doc{}, errors.New("google: " + method + " " + strings.SplitN(u, "?", 2)[0] + ": " + err.Error())
 	}
