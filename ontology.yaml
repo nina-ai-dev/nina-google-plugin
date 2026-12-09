@@ -130,6 +130,8 @@ callbacks:
   google_calendar_add: {operation: calendar.create_event, target: calendar_id, receipt: created_event}
   google_calendars: {operation: calendar.list_calendars, target: account, receipt: calendar_page}
   google_free_time: {operation: calendar.suggest_time, target: account, receipt: time_slots}
+  google_docs_find: {operation: drive.search_files, target: account, receipt: file_page}
+  google_doc_read: {operation: drive.read_file_content, target: file_id, receipt: file_text}
   google_tasks: {operation: tasks.list_tasks, target: list_id, receipt: task_page}
   google_task_lists: {operation: tasks.list_task_lists, target: account, receipt: list_page}
   google_task_add: {operation: tasks.create_task, target: list_id, receipt: created_task}
@@ -145,6 +147,8 @@ tools:
   google_calendar_add: {deed: add, class: appointment}
   google_calendars: read
   google_free_time: read
+  google_docs_find: read
+  google_doc_read: read
   google_tasks: read
   google_task_lists: read
   google_task_add: {deed: add, class: entry}

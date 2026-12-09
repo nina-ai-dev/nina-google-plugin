@@ -13,6 +13,7 @@ const (
 	TasksURL    = "https://tasksmcp.googleapis.com/mcp/v1"
 	GmailURL    = "https://gmailmcp.googleapis.com/mcp/v1"
 	SearchURL   = "https://workspacemcp.googleapis.com/mcp/v1"
+	DriveURL    = "https://drivemcp.googleapis.com/mcp/v1"
 )
 
 // ErrWithheld: Gmail's MCP found mail but gave none of it.
@@ -378,4 +379,43 @@ func (g *G) Search(query string) ([]Found, error) {
 		}
 	}
 	return out, nil
+}
+
+// ---- Drive: the person's documents, found and read; never written, moved, shared or removed (drive.readonly)
+
+// Doc is a file found in the person's Drive.
+type Doc struct{ ID, Title, Modified, Snippet, URL string }
+
+// quoted: a value inside Drive's query language, its quote and backslash escaped.
+func quoted(s string) string {
+	return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(s) + "'"
+}
+
+// FindDocs: the person's files whose title or text has the words, not in the trash, the most recently changed first.
+func (g *G) FindDocs(words string, n int) ([]Doc, error) {
+	w := quoted(words)
+	r, err := g.call(g.DriveURL, "search_files", obj("query", "(title contains "+w+" or fullText contains "+w+") and trashed = false",
+		"pageSize=", strconv.Itoa(max(1, min(n, 20))), "snippetVerbosity", "BRIEF", "orderBy", "modifiedTime desc"))
+	if err != nil {
+		return nil, err
+	}
+	var out []Doc
+	for k := 0; k < r.n("files") && k < n; k++ {
+		f := i("files", k)
+		d := Doc{ID: r.s(f + ".id"), Title: r.s(f + ".title"), Snippet: r.s(f + ".contentSnippet"), URL: r.s(f + ".viewUrl")}
+		if t, err := time.Parse(time.RFC3339, r.s(f+".modifiedTime")); err == nil {
+			d.Modified = t.Format("2006-01-02")
+		}
+		out = append(out, d)
+	}
+	return out, nil
+}
+
+// ReadDoc: a file's title and text (as Drive gives it in text); "" text when Drive has none for that kind of file.
+func (g *G) ReadDoc(id string) (title, text, url string, err error) {
+	r, err := g.call(g.DriveURL, "read_file_content", obj("fileId", id))
+	if err != nil {
+		return "", "", "", err
+	}
+	return r.s("title"), r.s("fileContent"), r.s("viewUrl"), nil
 }

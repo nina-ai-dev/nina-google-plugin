@@ -5,17 +5,18 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // G is the plugin's state.
 type G struct {
 	H Host
 	// the endpoints (tests: a fake's)
-	CalendarURL, TasksURL, GmailURL, SearchURL, YouTubeURL, PhotosURL, PickerURL string
-	Calendar, List                                                               string            // what her tools read and write (its settings)
-	YouTubeKey                                                                   string            // its settings' youtube_key, else youtube.key in its data folder
-	Playlists                                                                    map[string]string // her own: name → id
-	Every                                                                        time.Duration     // her world's lines, this often (5 min)
+	CalendarURL, TasksURL, GmailURL, SearchURL, DriveURL, YouTubeURL, PhotosURL, PickerURL string
+	Calendar, List                                                                         string            // what her tools read and write (its settings)
+	YouTubeKey                                                                             string            // its settings' youtube_key, else youtube.key in its data folder
+	Playlists                                                                              map[string]string // her own: name → id
+	Every                                                                                  time.Duration     // her world's lines, this often (5 min)
 
 	lists    []List
 	listAt   time.Time
@@ -26,7 +27,7 @@ type G struct {
 // calendar, list).
 func New(h Host) *G {
 	g := &G{H: h, CalendarURL: CalendarURL, TasksURL: TasksURL, GmailURL: GmailURL,
-		SearchURL: SearchURL, YouTubeURL: "https://www.googleapis.com/youtube/v3", PhotosURL: "https://photoslibrary.googleapis.com/v1",
+		SearchURL: SearchURL, DriveURL: DriveURL, YouTubeURL: "https://www.googleapis.com/youtube/v3", PhotosURL: "https://photoslibrary.googleapis.com/v1",
 		PickerURL: "https://photospicker.googleapis.com/v1", Calendar: "primary", List: "@default", Every: 5 * time.Minute,
 		Playlists: map[string]string{}}
 	if c := h.Env("NINA_PLUGIN_CONFIG"); c != "" && c != "null" {
@@ -193,6 +194,54 @@ func (g *G) tool(name string, arg func(string) string, num func(string, int) int
 			return "no free time of " + strconv.Itoa(mins) + " minutes in the next " + strconv.Itoa(days) + " days", err
 		}
 		return "free (the person's own calendar):\n" + strings.Join(free, "\n"), nil
+	case "google_docs_find":
+		words := arg("words")
+		if words == "" {
+			return "", errors.New("words: what the document is about, or its title")
+		}
+		ds, err := g.FindDocs(words, 8)
+		if err != nil || len(ds) == 0 {
+			return "no document in Drive has " + strconv.Quote(words), err
+		}
+		var out []string
+		for _, d := range ds {
+			l := d.Title
+			if d.Modified != "" {
+				l += " (changed " + d.Modified + ")"
+			}
+			l += "\n  id " + d.ID
+			if s := strings.Join(strings.Fields(d.Snippet), " "); s != "" {
+				if r := []rune(s); len(r) > 240 { // whole letters
+					s = string(r[:240]) + "…"
+				}
+				l += "\n  " + s
+			}
+			out = append(out, l)
+		}
+		return strings.Join(out, "\n"), nil
+	case "google_doc_read":
+		id := arg("id")
+		if id == "" {
+			return "", errors.New("id: a document's id, from google_docs_find")
+		}
+		title, text, url, err := g.ReadDoc(id)
+		if err != nil {
+			return "", err
+		}
+		text = strings.TrimSpace(text)
+		if text == "" {
+			return title + ": Drive gives no text for this kind of file (" + url + ")", nil
+		}
+		const most = 12000
+		if len(text) > most {
+			cut := strings.LastIndexByte(text[:most], '\n')
+			if cut < most/2 { // no line end late enough: at a letter's start
+				for cut = most; cut > 0 && !utf8.RuneStart(text[cut]); cut-- {
+				}
+			}
+			text = text[:cut] + "\n[… the rest of it is longer than she reads at once: " + url + "]"
+		}
+		return title + "\n\n" + text, nil
 	case "google_tasks":
 		ts, err := g.Tasks(or(arg("list"), g.List))
 		if err != nil || len(ts) == 0 {

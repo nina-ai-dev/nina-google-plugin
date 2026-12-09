@@ -224,6 +224,16 @@ func setup(t *testing.T) (*G, *fake, *[]string) {
 	ok := func(map[string]any) (any, error) { return map[string]any{"id": "x"}, nil }
 	f.tools[TasksURL+" create_task"], f.tools[TasksURL+" complete_task"] = ok, ok
 	f.tools[CalendarURL+" create_event"] = ok
+	f.tools[DriveURL+" search_files"] = func(a map[string]any) (any, error) {
+		return map[string]any{"files": []any{map[string]any{"id": "d1", "title": "Budget 2027", "modifiedTime": "2026-12-01T09:00:00Z",
+			"contentSnippet": "  the  plan\nfor 2027 ", "viewUrl": "https://docs/d1"}}}, nil
+	}
+	f.tools[DriveURL+" read_file_content"] = func(a map[string]any) (any, error) {
+		if a["fileId"] == "img" {
+			return map[string]any{"title": "Beach.jpg", "textFormattingNotSupported": true, "viewUrl": "https://docs/img"}, nil
+		}
+		return map[string]any{"title": "Budget 2027", "fileContent": "Rent 900\nFood 400\n", "viewUrl": "https://docs/d1"}, nil
+	}
 	f.tools[CalendarURL+" list_calendars"] = func(map[string]any) (any, error) {
 		return map[string]any{"calendars": []any{map[string]any{"id": "me@example.org", "summary": "Me"},
 			map[string]any{"id": "fam@group.calendar.google.com", "summary": "Family"}}}, nil
@@ -271,6 +281,10 @@ func TestItsToolsAnswerAsTheProcessDid(t *testing.T) {
 		{"google_calendar_add", `{"summary":"Tea","start":"2026-12-06 17:00","end":"2026-12-06 18:00"}`, "added: Tea, 2026-12-06 17:00"},
 		{"google_calendars", `{}`, "Me (me@example.org)\nFamily (fam@group.calendar.google.com)"},
 		{"google_free_time", `{"days":3,"minutes":60,"from":"09:00","to":"18:00","weekdays":"true"}`, "free (the person's own calendar):\nMon 10:00-12:30\nTue 14:00-15:00"},
+		{"google_docs_find", `{"words":"Ana's budget"}`, "Budget 2027 (changed 2026-12-01)\n  id d1\n  the plan for 2027"},
+		{"google_docs_find", `{}`, "error: google_docs_find: words: what the document is about, or its title"},
+		{"google_doc_read", `{"id":"d1"}`, "Budget 2027\n\nRent 900\nFood 400"},
+		{"google_doc_read", `{"id":"img"}`, "Beach.jpg: Drive gives no text for this kind of file (https://docs/img)"},
 		{"google_tasks", `{}`, "milk (due 2026-12-06)\nbread (due 2026-12-07)"},
 		{"google_task_lists", `{}`, "My Tasks\nGroceries"},
 		{"google_task_add", `{"title":"eggs","due":"2026-12-09"}`, "added: eggs"},
@@ -313,6 +327,8 @@ func TestItsToolsAnswerAsTheProcessDid(t *testing.T) {
 		`create_task {"title":"eggs","taskListId":"L2","deadlineDate":"2026-12-09","timeZone":"Europe/Bucharest"}`,
 		`complete_task {"taskId":"t1"}`,
 		`list_calendars {"pageSize":250}`,
+		`search_files {"query":"(title contains 'Ana\\'s budget' or fullText contains 'Ana\\'s budget') and trashed = false","pageSize":8,"snippetVerbosity":"BRIEF","orderBy":"modifiedTime desc"}`,
+		`read_file_content {"fileId":"d1"}`,
 		`suggest_time {"attendeeEmails":["primary"],"startTime":"2026-12-05T16:30:00","endTime":"2026-12-08T16:30:00","timeZone":"Europe/Bucharest","durationMinutes":60,"preferences":{"startHour":"09:00","endHour":"18:00","excludeWeekends":true,"pageSize":8}}`,
 		`search_threads {"pageSize":10,"query":"is:unread"} Bearer at1 true`,
 		`create_draft {"body":"Yes","replyToMessageId":"m1"} Bearer at1 true`,

@@ -349,7 +349,7 @@ func TestChoosingServices(t *testing.T) {
 			t.Error("gmail not offered")
 		}
 	}
-	if fmt.Sprint(on) != "map[calendar:true gemini:true gmail:false photos:false tasks:false voice:false youtube:true]" {
+	if fmt.Sprint(on) != "map[calendar:true documents:false gemini:true gmail:false photos:false tasks:false voice:false youtube:true]" {
 		t.Errorf("services view: %v", on)
 	}
 }
