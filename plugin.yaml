@@ -3,7 +3,7 @@
 # person's own project in Google's personal mode. Parts not yet here say where they live.
 name: google-services
 kind: full
-version: 0.8.1
+version: 0.9.0
 line: "Google: one search across your Gmail, Drive, Calendar and Chat; her Calendar, Tasks and Gmail (through Google's MCP servers), YouTube on her screen, photos into her albums"
 domains: [agenda]               # domains/<pkg>; images in domains/images.golden
 composed_in: [devices, workspaces/live/domains]   # nina-narratives
@@ -27,6 +27,12 @@ module:                         # a WASM module in Nina's own process, on her co
     - name: google_calendar_add
       description: "Put an event in the person's Google Calendar. start and end in local time, \"YYYY-MM-DD HH:MM\"."
       input_schema: {"properties": {"calendar": {"description": "a calendar id (default the person's own)", "type": "string"}, "end": {"description": "YYYY-MM-DD HH:MM", "type": "string"}, "note": {"description": "its description (optional)", "type": "string"}, "start": {"description": "YYYY-MM-DD HH:MM", "type": "string"}, "summary": {"description": "the event's title", "type": "string"}}, "required": ["summary", "start", "end"], "type": "object"}
+    - name: google_calendars
+      description: "The person's Google calendars (their own, shared and subscribed ones), by title with each one's id (for google_calendar_events)."
+      input_schema: {"properties": {}, "required": [], "type": "object"}
+    - name: google_free_time
+      description: "When the person is free, from their own Google Calendar: free slots of at least minutes (default 30) within days (default 7) from now, optionally between hours and on weekdays only. Their own calendar only: no one else's."
+      input_schema: {"properties": {"days": {"description": "how many days ahead (default 7, at most 31)", "type": "string"}, "from": {"description": "the earliest hour, HH:MM (optional)", "type": "string"}, "minutes": {"description": "the shortest slot, in minutes (default 30)", "type": "string"}, "to": {"description": "the latest hour, HH:MM (optional)", "type": "string"}, "weekdays": {"description": "\"true\": weekdays only", "type": "string"}}, "required": [], "type": "object"}
     - name: google_tasks
       description: "The open tasks on one of the person's Google Tasks lists (default the first), with their due days."
       input_schema: {"properties": {"list": {"description": "a list's title or id (default the person's first)", "type": "string"}}, "required": [], "type": "object"}

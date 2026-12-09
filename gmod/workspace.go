@@ -94,6 +94,60 @@ func (g *G) CreateEvent(id, summary, start, end, note string) error {
 	return err
 }
 
+// Calendars: the person's calendars, "title (id)" (the ids google_calendar_events takes).
+func (g *G) Calendars() ([]string, error) {
+	r, err := g.call(g.CalendarURL, "list_calendars", obj("pageSize=", "250"))
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for k := 0; k < r.n("calendars"); k++ {
+		c := i("calendars", k)
+		out = append(out, r.s(c+".summary")+" ("+r.s(c+".id")+")")
+	}
+	return out, nil
+}
+
+// FreeTime: the person's free slots of at least minutes within days from now, by Google's suggest_time on her own
+// calendar ("primary"; no one else's), in words ("Tue 10:00-12:30"). from, to: hours "HH:MM" ("" any).
+func (g *G) FreeTime(days, minutes, n int, from, to string, weekdays bool) ([]string, error) {
+	now, zone := g.clock()
+	only := "" // weekends too
+	if weekdays {
+		only = "true"
+	}
+	pref := obj("startHour", from, "endHour", to, "excludeWeekends=", only, "pageSize=", strconv.Itoa(n))
+	r, err := g.call(g.CalendarURL, "suggest_time", obj("attendeeEmails=", strs([]string{"primary"}),
+		"startTime", now.Format(local), "endTime", now.Add(time.Duration(days)*24*time.Hour).Format(local),
+		"timeZone", zone, "durationMinutes=", strconv.Itoa(minutes), "preferences=", string(pref)))
+	if err != nil {
+		return nil, err
+	}
+	at := func(p string) (time.Time, bool) {
+		v := r.s(p + ".dateTime")
+		if t, err := time.Parse(time.RFC3339, v); err == nil {
+			return t.In(now.Location()), true
+		}
+		t, err := time.ParseInLocation(local, v, now.Location())
+		return t, err == nil
+	}
+	var out []string
+	for k := 0; k < r.n("timeSlots") && k < n; k++ {
+		s := i("timeSlots", k)
+		st, ok1 := at(s + ".start")
+		en, ok2 := at(s + ".end")
+		if !ok1 || !ok2 {
+			continue
+		}
+		w := st.Format("Mon 15:04") + "-" + en.Format("15:04")
+		if en.YearDay() != st.YearDay() {
+			w = st.Format("Mon 15:04") + "-" + en.Format("Mon 15:04")
+		}
+		out = append(out, w)
+	}
+	return out, nil
+}
+
 // ---- Tasks
 
 // List is a task list.

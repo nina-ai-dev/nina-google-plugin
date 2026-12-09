@@ -39,8 +39,9 @@ const auth = "https://www.googleapis.com/auth/"
 // Google, its services by the person's choice). Personal mode's page enables the Workspace APIs; Photos,
 // YouTube and Gemini are enabled by the step after it.
 var Services = []Service{
-	{ID: "calendar", Title: "Calendar", Why: "your events, and the ones she adds", Scopes: []string{auth + "calendar.events"},
-		Workspace: []string{"calendar-json.googleapis.com", "calendarmcp.googleapis.com"}}, // her calls: Google's Calendar MCP server (package workspace)
+	{ID: "calendar", Title: "Calendar", Why: "your calendars, your events and when you are free, and the events she adds",
+		Scopes:    []string{auth + "calendar.events", auth + "calendar.calendarlist.readonly"}, // the list: which calendars there are (suggest_time needs no more than calendar.events)
+		Workspace: []string{"calendar-json.googleapis.com", "calendarmcp.googleapis.com"}},     // her calls: Google's Calendar MCP server (package workspace)
 	{ID: "tasks", Title: "Tasks", Why: "your lists and to-dos", Scopes: []string{auth + "tasks"},
 		Workspace: []string{"tasks.googleapis.com", "tasksmcp.googleapis.com"}},
 	{ID: "photos", Title: "Photos", Why: "her albums, and the photos you pick for her screen",

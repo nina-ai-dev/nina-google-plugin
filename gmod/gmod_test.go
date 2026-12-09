@@ -224,6 +224,15 @@ func setup(t *testing.T) (*G, *fake, *[]string) {
 	ok := func(map[string]any) (any, error) { return map[string]any{"id": "x"}, nil }
 	f.tools[TasksURL+" create_task"], f.tools[TasksURL+" complete_task"] = ok, ok
 	f.tools[CalendarURL+" create_event"] = ok
+	f.tools[CalendarURL+" list_calendars"] = func(map[string]any) (any, error) {
+		return map[string]any{"calendars": []any{map[string]any{"id": "me@example.org", "summary": "Me"},
+			map[string]any{"id": "fam@group.calendar.google.com", "summary": "Family"}}}, nil
+	}
+	f.tools[CalendarURL+" suggest_time"] = func(map[string]any) (any, error) {
+		return map[string]any{"timeSlots": []any{
+			map[string]any{"start": map[string]any{"dateTime": "2026-12-07T08:00:00Z"}, "end": map[string]any{"dateTime": "2026-12-07T10:30:00Z"}},
+			map[string]any{"start": map[string]any{"dateTime": "2026-12-08T14:00:00"}, "end": map[string]any{"dateTime": "2026-12-08T15:00:00"}}}}, nil
+	}
 	f.tools[CalendarURL+" list_events"] = func(a map[string]any) (any, error) {
 		return map[string]any{"events": []any{
 			map[string]any{"summary": "Dentist", "location": "Str. Mare 1", "start": map[string]any{"dateTime": "2026-12-07T08:00:00Z"}},
@@ -260,6 +269,8 @@ func TestItsToolsAnswerAsTheProcessDid(t *testing.T) {
 	for _, c := range []struct{ name, args, want string }{
 		{"google_calendar_events", `{"days":3}`, "Mon 10:00 Dentist (Str. Mare 1)\nTue (all day) Holiday"},
 		{"google_calendar_add", `{"summary":"Tea","start":"2026-12-06 17:00","end":"2026-12-06 18:00"}`, "added: Tea, 2026-12-06 17:00"},
+		{"google_calendars", `{}`, "Me (me@example.org)\nFamily (fam@group.calendar.google.com)"},
+		{"google_free_time", `{"days":3,"minutes":60,"from":"09:00","to":"18:00","weekdays":"true"}`, "free (the person's own calendar):\nMon 10:00-12:30\nTue 14:00-15:00"},
 		{"google_tasks", `{}`, "milk (due 2026-12-06)\nbread (due 2026-12-07)"},
 		{"google_task_lists", `{}`, "My Tasks\nGroceries"},
 		{"google_task_add", `{"title":"eggs","due":"2026-12-09"}`, "added: eggs"},
@@ -301,6 +312,8 @@ func TestItsToolsAnswerAsTheProcessDid(t *testing.T) {
 		`list_tasks {"filter":{"taskListId":"L2","state":"UNCOMPLETED"},"pageSize":100}`, // its settings' list, by title
 		`create_task {"title":"eggs","taskListId":"L2","deadlineDate":"2026-12-09","timeZone":"Europe/Bucharest"}`,
 		`complete_task {"taskId":"t1"}`,
+		`list_calendars {"pageSize":250}`,
+		`suggest_time {"attendeeEmails":["primary"],"startTime":"2026-12-05T16:30:00","endTime":"2026-12-08T16:30:00","timeZone":"Europe/Bucharest","durationMinutes":60,"preferences":{"startHour":"09:00","endHour":"18:00","excludeWeekends":true,"pageSize":8}}`,
 		`search_threads {"pageSize":10,"query":"is:unread"} Bearer at1 true`,
 		`create_draft {"body":"Yes","replyToMessageId":"m1"} Bearer at1 true`,
 	} {

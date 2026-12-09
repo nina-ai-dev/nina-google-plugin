@@ -180,6 +180,19 @@ func (g *G) tool(name string, arg func(string) string, num func(string, int) int
 			return "", err
 		}
 		return "added: " + arg("summary") + ", " + arg("start"), nil
+	case "google_calendars":
+		cs, err := g.Calendars()
+		if err != nil || len(cs) == 0 {
+			return "no calendars", err
+		}
+		return strings.Join(cs, "\n"), nil
+	case "google_free_time":
+		days, mins := max(1, min(num("days", 7), 31)), max(15, min(num("minutes", 30), 12*60))
+		free, err := g.FreeTime(days, mins, 8, arg("from"), arg("to"), arg("weekdays") == "true")
+		if err != nil || len(free) == 0 {
+			return "no free time of " + strconv.Itoa(mins) + " minutes in the next " + strconv.Itoa(days) + " days", err
+		}
+		return "free (the person's own calendar):\n" + strings.Join(free, "\n"), nil
 	case "google_tasks":
 		ts, err := g.Tasks(or(arg("list"), g.List))
 		if err != nil || len(ts) == 0 {

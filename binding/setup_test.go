@@ -266,7 +266,7 @@ func TestANewKey(t *testing.T) {
 // account chosen; the redirect gives the refresh token for the chosen services' scopes, kept, and each chosen
 // service answers with it.
 func TestTheGoogleSignIn(t *testing.T) {
-	s, dir, said := machine(t, strings.Join(Scopes[:5], " "))
+	s, dir, said := machine(t, strings.Join(Scopes[:6], " "))
 	do(t, s, "setup_add", "google")
 	if r := active(s)["result"].(map[string]any); r["ok"] != true || r["detail"] != "chosen: Calendar, Tasks, Photos, Her voice (Gemini Live)" {
 		t.Errorf("the services chosen by default: %v", r)
@@ -282,7 +282,7 @@ func TestTheGoogleSignIn(t *testing.T) {
 	si := active(s)["signin"].(map[string]any)
 	u, _ := url.Parse(si["url"].(string))
 	if u.Query().Get("redirect_uri") != fmt.Sprintf("http://localhost:%d/", gOf[s].SignInPort) || u.Query().Get("access_type") != "offline" ||
-		u.Query().Get("scope") != strings.Join(Scopes[:5], " ")+" openid email" || u.Query().Get("include_granted_scopes") != "true" ||
+		u.Query().Get("scope") != strings.Join(Scopes[:6], " ")+" openid email" || u.Query().Get("include_granted_scopes") != "true" ||
 		u.Query().Get("code_challenge_method") != "S256" || u.Query().Get("code_challenge") == "" ||
 		u.Query().Get("client_id") != "nina-id.apps.googleusercontent.com" || u.Query().Get("prompt") != "select_account consent" {
 		t.Fatalf("the sign-in's page: %s", u)
@@ -323,7 +323,7 @@ func TestChoosingServices(t *testing.T) {
 		t.Errorf("a refused choice changed it: %v", got)
 	}
 	do(t, s, "setup_services", "calendar, youtube,gemini")
-	if fmt.Sprint(gOf[s].on(s).scopes()) != "[https://www.googleapis.com/auth/calendar.events]" {
+	if fmt.Sprint(gOf[s].on(s).scopes()) != "[https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.calendarlist.readonly]" {
 		t.Errorf("scopes: %v", gOf[s].on(s).scopes())
 	}
 	do(t, s, "setup_add", "google")
@@ -337,7 +337,7 @@ func TestChoosingServices(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(dir, "gemini.key")); string(b) != goodKey+"\n" {
 		t.Errorf("the Gemini key she has replaced: %q", b)
 	}
-	v := view(s) // the services with what is chosen; the hidden integrations not listed
+	v := view(s)                             // the services with what is chosen; the hidden integrations not listed
 	if len(v["integrations"].([]any)) != 1 { // Google (WhatsApp is the communication plugin's)
 		t.Errorf("listed: %v", v["integrations"])
 	}
@@ -356,7 +356,7 @@ func TestChoosingServices(t *testing.T) {
 
 // TestAScopeNotGiven: a box left unticked on Google's consent page: no token kept, the person told.
 func TestAScopeNotGiven(t *testing.T) {
-	s, dir, said := machine(t, Scopes[0]+" "+Scopes[1])
+	s, dir, said := machine(t, strings.Join(Scopes[:3], " "))
 	do(t, s, "setup_add", "google")
 	do(t, s, "setup_next", "") // the services
 	do(t, s, "setup_signin", "")
@@ -429,12 +429,12 @@ func signIn(t *testing.T, s *setup.Setup) *url.URL {
 // for Photos' scopes (and the account), with include_granted_scopes, and the grant kept is both; the account's
 // address is read from the id_token; the old token file stays as .prev.
 func TestIncrementalConsent(t *testing.T) {
-	photos := strings.Join(Scopes[2:5], " ")
+	photos := strings.Join(Scopes[3:6], " ")
 	s, dir, _ := machine(t, photos)
 	cl := `{"installed":{"client_id":"id-incremental","client_secret":"sec-2"}}` // Nina's own client, this test's id
 	os.WriteFile(gOf[s].ClientFiles[0], []byte(cl), 0o600)
 	gOf[s].ClientID = "id-incremental"
-	old, _ := json.Marshal(creds.Token{ClientID: "id-incremental", ClientSecret: "sec-2", RefreshToken: "the-refresh", Scopes: Scopes[:2]})
+	old, _ := json.Marshal(creds.Token{ClientID: "id-incremental", ClientSecret: "sec-2", RefreshToken: "the-refresh", Scopes: Scopes[:3]})
 	os.WriteFile(filepath.Join(dir, "google-token.json"), old, 0o600)
 	do(t, s, "setup_add", "google")
 	do(t, s, "setup_services", "calendar,tasks,photos")
@@ -446,7 +446,7 @@ func TestIncrementalConsent(t *testing.T) {
 		t.Fatal("not incremental")
 	}
 	tk := gOf[s].Creds().Token()
-	if tk == nil || tk.RefreshToken != "the-refresh-2" || len(tk.Scopes) != 5 || tk.Account != "person@example.com" || tk.Granted.IsZero() {
+	if tk == nil || tk.RefreshToken != "the-refresh-2" || len(tk.Scopes) != 6 || tk.Account != "person@example.com" || tk.Granted.IsZero() {
 		t.Fatalf("kept: %+v", tk)
 	}
 	if prev, _ := os.ReadFile(filepath.Join(dir, "google-token.json.prev")); !strings.Contains(string(prev), `"the-refresh"`) {
@@ -455,7 +455,7 @@ func TestIncrementalConsent(t *testing.T) {
 	if r := active(s)["result"].(map[string]any); r["ok"] != true || !strings.Contains(r["detail"].(string), "person@example.com") {
 		t.Errorf("signed in: %v", r)
 	}
-	if g := view(s)["google"].(map[string]any); g["signed_in"] != true || g["account"] != "person@example.com" || len(g["scopes"].([]any)) != 5 || g["prev"] != true {
+	if g := view(s)["google"].(map[string]any); g["signed_in"] != true || g["account"] != "person@example.com" || len(g["scopes"].([]any)) != 6 || g["prev"] != true {
 		t.Errorf("her screens' google: %v", g)
 	}
 	if b, _ := json.Marshal(s.View()); strings.Contains(string(b), "the-refresh") || strings.Contains(string(b), "sec-2") {
@@ -466,7 +466,7 @@ func TestIncrementalConsent(t *testing.T) {
 // TestSignOut: revoked at Google, the file kept as .prev, her screens told; Google's check then says not
 // signed in, and her next start drops the backends (restart offered).
 func TestSignOut(t *testing.T) {
-	s, dir, said := machine(t, strings.Join(Scopes[:5], " "))
+	s, dir, said := machine(t, strings.Join(Scopes[:6], " "))
 	tok, _ := json.Marshal(creds.Token{ClientID: "id-1.apps", ClientSecret: "sec-1", RefreshToken: "the-refresh", Account: "person@example.com"})
 	os.WriteFile(filepath.Join(dir, "google-token.json"), tok, 0o600)
 	do(t, s, "setup_signout", "")
@@ -499,7 +499,7 @@ func TestSignOut(t *testing.T) {
 // phone's app in the background: no network for it); the page says to go back to her, and the code is tried
 // again until the service answers: then signed in, the token kept.
 func TestSignInFinishesWhenGoogleIsReachable(t *testing.T) {
-	s, _, said := machine(t, strings.Join(Scopes[:5], " "))
+	s, _, said := machine(t, strings.Join(Scopes[:6], " "))
 	good, _ := url.Parse(s.E.GoogleToken)
 	ln, _ := net.Listen("tcp", "127.0.0.1:0") // a port with nothing on it yet: not reachable
 	addr := ln.Addr().String()
