@@ -283,7 +283,7 @@ func TestItsToolsAnswerAsTheProcessDid(t *testing.T) {
 		{"google_free_time", `{"days":3,"minutes":60,"from":"09:00","to":"18:00","weekdays":"true"}`, "free (the person's own calendar):\nMon 10:00-12:30\nTue 14:00-15:00"},
 		{"google_docs_find", `{"words":"Ana's budget"}`, "Budget 2027 (changed 2026-12-01)\n  id d1\n  the plan for 2027"},
 		{"google_docs_find", `{}`, "error: google_docs_find: words: what the document is about, or its title"},
-		{"google_doc_read", `{"id":"d1"}`, "Budget 2027\n\nRent 900\nFood 400"},
+		{"google_doc_read", `{"id":"d1"}`, "Budget 2027\n" + docWords + "\n\nRent 900\nFood 400"},
 		{"google_doc_read", `{"id":"img"}`, "Beach.jpg: Drive gives no text for this kind of file (https://docs/img)"},
 		{"google_tasks", `{}`, "milk (due 2026-12-06)\nbread (due 2026-12-07)"},
 		{"google_task_lists", `{}`, "My Tasks\nGroceries"},
