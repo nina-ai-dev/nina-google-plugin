@@ -136,3 +136,17 @@ callbacks:
   nina_mail_search: {operation: gmail.search_threads, target: account, receipt: thread_page}
   nina_mail_read: {operation: gmail.get_thread, target: thread_id, receipt: thread}
   nina_mail_draft: {operation: gmail.create_draft, target: account, receipt: draft_id}
+# Its module's own tools, and the skills it provides, tied to Nina's ontology (nina-narratives
+# methodology/ONTOLOGY-FIRST.md; checked by ontology/providers.py). Her nina_* tools are her skills' own.
+tools:
+  google_calendar_events: read
+  google_calendar_add: {deed: add, class: appointment}
+  google_tasks: read
+  google_task_lists: read
+  google_task_add: {deed: add, class: entry}
+  google_task_remove: {deed: remove, class: entry}
+  google_search: read
+provides:
+  agenda: [appointment, entry]
+  mail: [record]              # read and drafted; never sent (publish is the person's)
+  media: [viewing, record]    # videos shown; photos kept as the household's records
