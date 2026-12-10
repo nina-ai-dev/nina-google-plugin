@@ -148,22 +148,22 @@ callbacks:
 # Its module's own tools, and the skills it provides, tied to Nina's ontology (nina-narratives
 # methodology/ONTOLOGY-FIRST.md; checked by ontology/providers.py). Her nina_* tools are her skills' own.
 tools:
-  google_calendar_events: read
+  google_calendar_events: {read: appointment}
   google_calendar_add: {deed: add, class: appointment}
-  google_calendars: read
-  google_free_time: read
-  google_docs_find: read
-  google_doc_read: read
+  google_calendars: {read: calendar}
+  google_free_time: {read: appointment}
+  google_docs_find: {read: document}
+  google_doc_read: {read: document}
   google_calendar_invite: {deed: invite, class: person}     # the desk's invite (mild): people added to an event
   google_doc_write: {deed: add, class: record}              # write_document
   google_doc_change: {deed: revise, class: document}        # change_document (lasting)
   google_doc_remove: {deed: remove, class: record}          # remove_document (lasting: Drive's trash, 30 days)
   google_doc_share: {deed: publish, class: record}          # share_document (lasting; a person or a group, to read or comment; never to edit, never by link)
-  google_tasks: read
-  google_task_lists: read
+  google_tasks: {read: entry}
+  google_task_lists: {read: entry}
   google_task_add: {deed: add, class: entry}
   google_task_remove: {deed: remove, class: entry}
-  google_search: read
+  google_search: {read: record}
 provides:
   agenda: [appointment, entry]
   desk: [calendar, appointment, document]   # nina-narratives ontology/fields/desk.yaml: its calendars and documents
