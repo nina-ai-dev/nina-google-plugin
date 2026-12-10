@@ -14,6 +14,7 @@ const (
 	GmailURL    = "https://gmailmcp.googleapis.com/mcp/v1"
 	SearchURL   = "https://workspacemcp.googleapis.com/mcp/v1"
 	DriveURL    = "https://drivemcp.googleapis.com/mcp/v1"
+	DocsURL     = "https://docsmcp.googleapis.com/mcp/v1"
 )
 
 // ErrWithheld: Gmail's MCP found mail but gave none of it.
@@ -381,7 +382,7 @@ func (g *G) Search(query string) ([]Found, error) {
 	return out, nil
 }
 
-// ---- Drive: the person's documents, found and read; never written, moved, shared or removed (drive.readonly)
+// ---- Drive: the person's documents, found and read (drive.readonly); her deeds on them below
 
 // Doc is a file found in the person's Drive.
 type Doc struct{ ID, Title, Modified, Snippet, URL string }
@@ -418,4 +419,132 @@ func (g *G) ReadDoc(id string) (title, text, url string, err error) {
 		return "", "", "", err
 	}
 	return r.s("title"), r.s("fileContent"), r.s("viewUrl"), nil
+}
+
+// ---- Her deeds on the person's desk (the maintainer, 2026-12-10: "Calendar and document actions: go. Revising a
+// record: go"; scopes documents + drive.file): an event's people invited; a new document; a Google Doc's text revised
+// (any Doc: documents); a file trashed or shared only when she made it or the person opened it with her (drive.file:
+// Google refuses the rest, and its refusal is said).
+
+// Event is one of a calendar's events as she finds it to change it.
+type Event struct{ ID, Summary, At string }
+
+// FindEvents: a calendar's events from now within days whose title has the words (case aside), the first n.
+func (g *G) FindEvents(id, words string, days, n int) ([]Event, error) {
+	now, zone := g.clock()
+	cal := ""
+	if id != "" && id != "primary" {
+		cal = id
+	}
+	r, err := g.call(g.CalendarURL, "list_events", obj("startTime", now.Format(local), "endTime", now.Add(time.Duration(days)*24*time.Hour).Format(local),
+		"orderBy", "startTime", "pageSize=", "250", "timeZone", zone, "calendarId", cal))
+	if err != nil {
+		return nil, err
+	}
+	w := strings.ToLower(strings.TrimSpace(words))
+	var out []Event
+	for k := 0; k < r.n("events") && len(out) < n; k++ {
+		e := i("events", k)
+		s := r.s(e + ".summary")
+		if !strings.Contains(strings.ToLower(s), w) {
+			continue
+		}
+		at := r.s(e + ".start.date")
+		if t, err := time.Parse(time.RFC3339, r.s(e+".start.dateTime")); err == nil {
+			at = t.In(now.Location()).Format("2006-01-02 15:04")
+		}
+		out = append(out, Event{r.s(e + ".id"), s, at})
+	}
+	return out, nil
+}
+
+// Invite: people added to an event by their addresses, Google sending each its invitation (notificationLevel ALL:
+// an invitation is that mail).
+func (g *G) Invite(cal, event string, emails []string) error {
+	if cal == "primary" {
+		cal = ""
+	}
+	var as []string
+	for _, e := range emails {
+		as = append(as, string(obj("email", e)))
+	}
+	_, err := g.call(g.CalendarURL, "update_event", obj("eventId", event, "calendarId", cal,
+		"addedAttendees=", "["+strings.Join(as, ",")+"]", "notificationLevel", "ALL"))
+	return err
+}
+
+// WriteDoc: a new Google Doc in the person's Drive with the title and text (plain text, made a Doc by Drive); its id
+// and link.
+func (g *G) WriteDoc(title, text string) (id, url string, err error) {
+	r, err := g.call(g.DriveURL, "create_file", obj("title", title, "textContent", text, "contentMimeType", "text/plain"))
+	if err != nil {
+		return "", "", err
+	}
+	if r.s("id") == "" {
+		return "", "", errors.New("Drive made no file")
+	}
+	return r.s("id"), r.s("viewUrl"), nil
+}
+
+// docReplies: a failure Docs gave in its replies (they carry its errors), and how many places each replace changed.
+func docReplies(r doc) (changed []int, err error) {
+	for k := 0; k < r.n("replies"); k++ {
+		p := i("replies", k)
+		if m := r.s(p + ".error"); m != "" {
+			return nil, errors.New("Docs: " + m)
+		}
+		if r.has(p + ".replaceAllText") {
+			c, _ := strconv.Atoi(r.s(p + ".replaceAllText.occurrencesChanged"))
+			changed = append(changed, c)
+		}
+	}
+	return changed, nil
+}
+
+// ReviseDoc: a Google Doc's text revised: every old (its case kept) replaced by new, and/or more added at its end.
+// How many places changed; an old not in it is said, and then nothing is changed (one batch: all or none).
+func (g *G) ReviseDoc(id, old, with, more string) (int, error) {
+	var reqs []string
+	if old != "" {
+		reqs = append(reqs, string(obj("replaceAllText=", string(obj("replaceText", with,
+			"containsText=", string(obj("text", old, "matchCase=", "true")))))))
+	}
+	if more != "" {
+		reqs = append(reqs, string(obj("insertText=", string(obj("text", "\n"+more, "endOfSegmentLocation=", "{}")))))
+	}
+	if old != "" { // a replace that would match nothing is found first: nothing written then
+		_, text, _, err := g.ReadDoc(id)
+		if err != nil {
+			return 0, err
+		}
+		if !strings.Contains(text, old) {
+			return 0, errors.New("no " + strconv.Quote(old) + " in it: nothing changed")
+		}
+	}
+	r, err := g.call(g.DocsURL, "update_doc", obj("documentId", id, "requests=", "["+strings.Join(reqs, ",")+"]"))
+	if err != nil {
+		return 0, err
+	}
+	changed, err := docReplies(r)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, c := range changed {
+		n += c
+	}
+	return n, nil
+}
+
+// TrashDoc: a file into the person's Drive trash (Drive keeps it there 30 days: the person can bring it back).
+func (g *G) TrashDoc(id string) error {
+	_, err := g.call(g.DriveURL, "trash_file", obj("fileId", id))
+	return err
+}
+
+// ShareDoc: a file shared with one person by their address, as a reader, commenter or writer (never with anyone
+// who has the link).
+func (g *G) ShareDoc(id, email, role string) error {
+	_, err := g.call(g.DriveURL, "share_file", obj("fileId", id, "emailAddress", email, "role", role))
+	return err
 }

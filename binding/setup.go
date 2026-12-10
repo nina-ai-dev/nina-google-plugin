@@ -56,10 +56,13 @@ var Services = []Service{
 	// scopes, which Google allows an unverified app (under 100 users) behind its warning (the maintainer, 2026-12-05)
 	{ID: "gmail", Title: "Gmail", Why: "your mail: she reads it and writes drafts, never sends (Google warns that Nina's app is not verified yet)",
 		Scopes: []string{auth + "gmail.readonly", auth + "gmail.compose"}, Workspace: []string{"gmail.googleapis.com", "gmailmcp.googleapis.com"}},
-	// her documents through Google's Drive MCP server: found and read, never changed, moved, shared or removed; a restricted
-	// scope on the whole Drive, behind the unverified app's warning (the maintainer, 2026-12-09)
-	{ID: "documents", Title: "Drive documents", Why: "your documents in Drive: she finds and reads them, never changes or shares them (Google warns that Nina's app is not verified yet)",
-		Scopes: []string{auth + "drive.readonly"}, Workspace: []string{"drive.googleapis.com", "drivemcp.googleapis.com"}},
+	// her documents through Google's Drive and Docs MCP servers: found and read (drive.readonly: a restricted scope on the
+	// whole Drive, behind the unverified app's warning; the maintainer, 2026-12-09); written, a Doc's text revised
+	// (documents: any Google Doc), removed to the trash or shared only when she made it or the person opened it with her
+	// (drive.file) (the maintainer, 2026-12-10: documents + drive.file, not the whole Drive's writing)
+	{ID: "documents", Title: "Drive documents", Why: "your documents in Drive: she finds and reads them, writes new ones and changes a Doc when you ask; removes or shares only the ones she made (Google warns that Nina's app is not verified yet)",
+		Scopes:    []string{auth + "drive.readonly", auth + "documents", auth + "drive.file"},
+		Workspace: []string{"drive.googleapis.com", "drivemcp.googleapis.com", "docs.googleapis.com", "docsmcp.googleapis.com"}},
 }
 
 // Scopes are every service's permissions (nina-google-auth's sign-in: all of them).

@@ -209,6 +209,7 @@ func setup(t *testing.T) (*G, *fake, *[]string) {
 		env: map[string]string{"NINA_PLUGIN_CONFIG": `{"youtube_key":"yk","playlists":"Morning=PLm, jazz = PLj","list":"Groceries"}`},
 		now: time.Date(2026, 12, 5, 16, 30, 0, 0, time.FixedZone("", 2*3600)), tools: map[string]func(map[string]any) (any, error){}}
 	g := New(f)
+	g.DocsURL = DocsURL
 	g.YouTubeURL, g.PhotosURL, g.PickerURL = srv.URL+"/yt", srv.URL+"/photos", srv.URL+"/picker"
 	lists := func(map[string]any) (any, error) {
 		return map[string]any{"taskLists": []any{map[string]any{"id": "L1", "title": "My Tasks"}, map[string]any{"id": "L2", "title": "Groceries"}}}, nil
@@ -234,6 +235,31 @@ func setup(t *testing.T) (*G, *fake, *[]string) {
 		}
 		return map[string]any{"title": "Budget 2027", "fileContent": "Rent 900\nFood 400\n", "viewUrl": "https://docs/d1"}, nil
 	}
+	f.tools[CalendarURL+" update_event"] = ok
+	theirs := func(a map[string]any) (any, error) { // drive.file: a file she did not make
+		if a["fileId"] == "theirs" {
+			return nil, errors.New("403: The user has not granted the app access to the file theirs")
+		}
+		return map[string]any{}, nil
+	}
+	f.tools[DriveURL+" trash_file"], f.tools[DriveURL+" share_file"] = theirs, theirs
+	f.tools[DriveURL+" create_file"] = func(a map[string]any) (any, error) {
+		return map[string]any{"id": "n1", "title": a["title"], "viewUrl": "https://docs/n1"}, nil
+	}
+	f.tools[DocsURL+" update_doc"] = func(a map[string]any) (any, error) {
+		if a["documentId"] == "bad" {
+			return map[string]any{"replies": []any{map[string]any{"error": "invalid range"}}}, nil
+		}
+		var rs []any
+		for _, r := range a["requests"].([]any) {
+			if _, ok := r.(map[string]any)["replaceAllText"]; ok {
+				rs = append(rs, map[string]any{"replaceAllText": map[string]any{"occurrencesChanged": 1}})
+			} else {
+				rs = append(rs, map[string]any{})
+			}
+		}
+		return map[string]any{"replies": rs}, nil
+	}
 	f.tools[CalendarURL+" list_calendars"] = func(map[string]any) (any, error) {
 		return map[string]any{"calendars": []any{map[string]any{"id": "me@example.org", "summary": "Me"},
 			map[string]any{"id": "fam@group.calendar.google.com", "summary": "Family"}}}, nil
@@ -245,8 +271,8 @@ func setup(t *testing.T) (*G, *fake, *[]string) {
 	}
 	f.tools[CalendarURL+" list_events"] = func(a map[string]any) (any, error) {
 		return map[string]any{"events": []any{
-			map[string]any{"summary": "Dentist", "location": "Str. Mare 1", "start": map[string]any{"dateTime": "2026-12-07T08:00:00Z"}},
-			map[string]any{"summary": "Holiday", "start": map[string]any{"date": "2026-12-08"}}}}, nil
+			map[string]any{"id": "e1", "summary": "Dentist", "location": "Str. Mare 1", "start": map[string]any{"dateTime": "2026-12-07T08:00:00Z"}},
+			map[string]any{"id": "e2", "summary": "Holiday", "start": map[string]any{"date": "2026-12-08"}}}}, nil
 	}
 	f.tools[GmailURL+" search_threads"] = func(a map[string]any) (any, error) {
 		if a["query"] == "withheld" {
@@ -409,5 +435,69 @@ func TestHerWorldIsToldWhatIsComing(t *testing.T) {
 	g2 := New(&fake{t: t, files: map[string]string{}, env: map[string]string{}})
 	if l := g2.Lines(); len(l) != 1 || !strings.Contains(l[0][1], "not signed in to Google") {
 		t.Errorf("CONTROL: %v", l)
+	}
+}
+
+// Her deeds on the person's desk (the maintainer, 2026-12-10): people invited to an event found by its title (and
+// day), a new document, a Doc's text revised, a file trashed or shared with one person.
+// CONTROLS: an event not found or not one is no invitation; an address that is not one is refused; a replace of
+// text not in the document writes nothing; Docs' failure in its replies is said; a file Drive keeps from her
+// (drive.file) is said so, as is a role beyond writer; a document needs its words.
+func TestHerDeedsOnTheDesk(t *testing.T) {
+	g, f, _ := setup(t)
+	for _, c := range []struct{ name, args, want string }{
+		{"google_calendar_invite", `{"event":"dentist","emails":"ana@example.org, bo@example.org"}`,
+			"invited to Dentist (2026-12-07 10:00): ana@example.org, bo@example.org; Google mails each one the invitation"},
+		{"google_calendar_invite", `{"event":"i","emails":"ana@example.org"}`,
+			"error: google_calendar_invite: which one? Dentist (2026-12-07 10:00); Holiday (2026-12-08) (its day: day YYYY-MM-DD): no one invited"},
+		{"google_calendar_invite", `{"event":"i","day":"2026-12-08","emails":"ana@example.org"}`, "invited to Holiday (2026-12-08): ana@example.org"},
+		{"google_calendar_invite", `{"event":"yoga","emails":"ana@example.org"}`, `error: google_calendar_invite: no event with "yoga" in the next 60 days`},
+		{"google_calendar_invite", `{"event":"dentist","emails":"Ana"}`, `error: google_calendar_invite: "Ana" is not an address`},
+		{"google_calendar_invite", `{"event":"dentist"}`, "error: google_calendar_invite: emails:"},
+		{"google_doc_write", `{"title":"Packing list","text":"socks\ntea"}`, "written in the person's Drive: Packing list\n  id n1\n  https://docs/n1"},
+		{"google_doc_write", `{"title":"Packing list"}`, "error: google_doc_write: title and text"},
+		{"google_doc_change", `{"id":"d1","replace":"Rent 900","with":"Rent 950"}`, "changed: replaced in 1 place"},
+		{"google_doc_change", `{"id":"d1","add":"Gifts 200"}`, "changed: added at its end"},
+		{"google_doc_change", `{"id":"d1","replace":"Rent 999","with":"Rent 1"}`, `error: google_doc_change: no "Rent 999" in it: nothing changed`},
+		{"google_doc_change", `{"id":"d1"}`, "error: google_doc_change: replace (with with) or add"},
+		{"google_doc_change", `{"id":"bad","add":"x"}`, "error: google_doc_change: Docs: invalid range"},
+		{"google_doc_remove", `{"id":"n1"}`, "in the Drive trash: n1 (the person can bring it back"},
+		{"google_doc_remove", `{"id":"theirs"}`, "error: google_doc_remove: google trash_file: 403"},
+		{"google_doc_share", `{"id":"n1","email":"ana@example.org"}`, "shared with ana@example.org as reader: Google tells them"},
+		{"google_doc_share", `{"id":"n1","email":"ana@example.org","role":"Writer"}`, "shared with ana@example.org as writer"},
+		{"google_doc_share", `{"id":"n1","email":"ana@example.org","role":"owner"}`, "error: google_doc_share: role: reader, commenter or writer"},
+		{"google_doc_share", `{"id":"theirs","email":"ana@example.org"}`, "error: google_doc_share: google share_file: 403"},
+	} {
+		got, err := g.Tool(c.name, []byte(c.args))
+		if err != nil {
+			got = "error: " + err.Error()
+		}
+		if !strings.HasPrefix(got, c.want) {
+			t.Errorf("%s %s:\n got %q\nwant %q", c.name, c.args, got, c.want)
+		}
+		if strings.Contains(c.args, "theirs") && !strings.Contains(got, "only a document she made, or one the person opened with her") {
+			t.Errorf("CONTROL: %s %s: drive.file's refusal not said as hers: %q", c.name, c.args, got)
+		}
+	}
+	calls := strings.Join(f.calls, "\n")
+	for _, want := range []string{
+		`update_event {"eventId":"e1","addedAttendees":[{"email":"ana@example.org"},{"email":"bo@example.org"}],"notificationLevel":"ALL"}`,
+		`update_event {"eventId":"e2","addedAttendees":[{"email":"ana@example.org"}],"notificationLevel":"ALL"}`,
+		`create_file {"title":"Packing list","textContent":"socks\ntea","contentMimeType":"text/plain"}`,
+		`update_doc {"documentId":"d1","requests":[{"replaceAllText":{"replaceText":"Rent 950","containsText":{"text":"Rent 900","matchCase":true}}}]}`,
+		`update_doc {"documentId":"d1","requests":[{"insertText":{"text":"\nGifts 200","endOfSegmentLocation":{}}}]}`,
+		`trash_file {"fileId":"n1"}`,
+		`share_file {"fileId":"n1","emailAddress":"ana@example.org","role":"reader"}`,
+		`share_file {"fileId":"n1","emailAddress":"ana@example.org","role":"writer"}`,
+	} {
+		if !strings.Contains(calls, want) {
+			t.Errorf("no call %s in:\n%s", want, calls)
+		}
+	}
+	if n := strings.Count(calls, "update_event "); n != 2 {
+		t.Errorf("CONTROL: %d invitations sent, want 2:\n%s", n, calls)
+	}
+	if strings.Contains(calls, "Rent 999") || strings.Contains(calls, `"owner"`) {
+		t.Errorf("CONTROL: a refused change reached Google:\n%s", calls)
 	}
 }

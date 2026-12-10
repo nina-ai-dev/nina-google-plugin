@@ -41,7 +41,10 @@ const scopes = "https://www.googleapis.com/auth/calendar.events https://www.goog
 	// Gmail through its MCP server (the user, 2026-12-04): reading, and drafts (compose: never sent by her)
 	"https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.compose " +
 	// Workspace search across Gmail, Drive and Calendar (its readonly scopes; a product left out is not searched)
-	"https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/calendar.readonly"
+	"https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/calendar.readonly " +
+	// her deeds on documents (the maintainer, 2026-12-10): a Doc's text revised (any Doc), and a file she made written,
+	// trashed or shared (drive.file)
+	"https://www.googleapis.com/auth/documents https://www.googleapis.com/auth/drive.file"
 
 func expand(p string) string {
 	if strings.HasPrefix(p, "~/") {

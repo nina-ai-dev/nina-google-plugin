@@ -132,6 +132,11 @@ callbacks:
   google_free_time: {operation: calendar.suggest_time, target: account, receipt: time_slots}
   google_docs_find: {operation: drive.search_files, target: account, receipt: file_page}
   google_doc_read: {operation: drive.read_file_content, target: file_id, receipt: file_text}
+  google_calendar_invite: {operation: calendar.update_event, target: [calendar_id, event_id], receipt: updated_event}
+  google_doc_write: {operation: drive.create_file, target: account, receipt: created_file}
+  google_doc_change: {operation: docs.update_doc, target: file_id, receipt: doc_replies}
+  google_doc_remove: {operation: drive.trash_file, target: file_id, receipt: provider_ack}
+  google_doc_share: {operation: drive.share_file, target: file_id, receipt: provider_ack}
   google_tasks: {operation: tasks.list_tasks, target: list_id, receipt: task_page}
   google_task_lists: {operation: tasks.list_task_lists, target: account, receipt: list_page}
   google_task_add: {operation: tasks.create_task, target: list_id, receipt: created_task}
@@ -149,6 +154,11 @@ tools:
   google_free_time: read
   google_docs_find: read
   google_doc_read: read
+  google_calendar_invite: {deed: invite, class: person}     # the desk's invite (mild): people added to an event
+  google_doc_write: {deed: add, class: record}              # write_document
+  google_doc_change: {deed: revise, class: document}        # change_document (lasting)
+  google_doc_remove: {deed: remove, class: record}          # remove_document (lasting: Drive's trash, 30 days)
+  google_doc_share: {deed: publish, class: record}          # share_document (lasting; with one person, never by link)
   google_tasks: read
   google_task_lists: read
   google_task_add: {deed: add, class: entry}
@@ -156,5 +166,6 @@ tools:
   google_search: read
 provides:
   agenda: [appointment, entry]
+  desk: [calendar, appointment, document]   # nina-narratives ontology/fields/desk.yaml: its calendars and documents
   mail: [record]              # read and drafted; never sent (publish is the person's)
   media: [viewing, record]    # videos shown; photos kept as the household's records
