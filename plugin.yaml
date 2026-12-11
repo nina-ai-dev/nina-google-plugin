@@ -51,6 +51,9 @@ module:                         # a WASM module in Nina's own process, on her co
     - name: google_doc_remove
       description: "Put a document of the person's Drive in its trash (only when the person asked): the person can bring it back within 30 days. Only a document she made, or one the person opened with her: Drive refuses the rest."
       input_schema: {"properties": {"id": {"description": "the document's id, from google_docs_find", "type": "string"}}, "required": ["id"], "type": "object"}
+    - name: google_doc_archive
+      description: "Put a document of the person's Drive away in her folder \"Nina archive\" (only when the person asked): moved, nothing deleted; the person can move it back out in Drive. Only a document she made, or one the person opened with her: Drive refuses the rest."
+      input_schema: {"properties": {"id": {"description": "the document's id, from google_docs_find", "type": "string"}}, "required": ["id"], "type": "object"}
     - name: google_doc_share
       description: "Share a document of the person's Drive with one person by their address (only when the person asked), as reader (default), commenter or writer; Google tells them. Only a document she made, or one the person opened with her: Drive refuses the rest."
       input_schema: {"properties": {"email": {"description": "their address", "type": "string"}, "id": {"description": "the document's id, from google_docs_find or google_doc_write", "type": "string"}, "role": {"description": "reader, commenter or writer (default reader)", "type": "string"}}, "required": ["id", "email"], "type": "object"}

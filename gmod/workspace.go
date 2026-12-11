@@ -542,6 +542,36 @@ func (g *G) TrashDoc(id string) error {
 	return err
 }
 
+// ArchiveFolder is her archive folder in the person's Drive.
+const ArchiveFolder = "Nina archive"
+
+// ArchiveDoc: a file moved into her archive folder (Drive's update_file: a new parent replaces the old, a move;
+// nothing deleted). The folder is found by its title, or made once by her (drive.file: a folder she made is hers to
+// put files in).
+func (g *G) ArchiveDoc(id string) error {
+	if g.archive == "" {
+		r, err := g.call(g.DriveURL, "search_files", obj("query", "title = "+quoted(ArchiveFolder)+
+			" and mimeType = 'application/vnd.google-apps.folder' and trashed = false", "pageSize=", "1"))
+		if err != nil {
+			return err
+		}
+		if r.n("files") > 0 {
+			g.archive = r.s(i("files", 0) + ".id")
+		}
+	}
+	if g.archive == "" {
+		r, err := g.call(g.DriveURL, "create_file", obj("title", ArchiveFolder, "mimeType", "application/vnd.google-apps.folder"))
+		if err != nil {
+			return err
+		}
+		if g.archive = r.s("id"); g.archive == "" {
+			return errors.New("Drive made no archive folder")
+		}
+	}
+	_, err := g.call(g.DriveURL, "update_file", obj("fileId", id, "parentId", g.archive))
+	return err
+}
+
 // ShareDoc: a file shared with one person by their address, as a reader, commenter or writer (never with anyone
 // who has the link).
 func (g *G) ShareDoc(id, email, role string) error {
