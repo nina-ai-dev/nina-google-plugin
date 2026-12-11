@@ -7,7 +7,8 @@ import (
 	"time"
 )
 
-// Google's MCP servers (package workspace's: the full toolsets; Gmail speaks the stateless form).
+// Google's MCP servers (package workspace's: the full toolsets; Gmail, Drive, Docs and Calendar speak the stateless
+// form, where Google asks the person before a share or a trash).
 const (
 	CalendarURL = "https://calendarmcp.googleapis.com/mcp/v1"
 	TasksURL    = "https://tasksmcp.googleapis.com/mcp/v1"
@@ -27,7 +28,8 @@ func (g *G) call(server, tool string, args []byte) (doc, error) {
 		return doc{}, err
 	}
 	req := []byte(server + " " + tool + "\nAuthorization: Bearer " + tok)
-	if server == g.GmailURL {
+	if server == g.GmailURL || server == g.DriveURL || server == g.DocsURL || server == g.CalendarURL {
+		// the stateless form: the server may ask the person to confirm a call (a share, a trash), and Nina asks them
 		req = append(req, "\nMcp-Form: stateless"...)
 	}
 	if len(args) == 0 {
@@ -542,8 +544,8 @@ func (g *G) TrashDoc(id string) error {
 	return err
 }
 
-// ShareDoc: a file shared with one person by their address, as a reader, commenter or writer (never with anyone
-// who has the link).
+// ShareDoc: a file shared with one person or a group by their address, as a reader or commenter (never with anyone
+// who has the link; never as a writer: leave to change a document is the account's own manager's to give).
 func (g *G) ShareDoc(id, email, role string) error {
 	_, err := g.call(g.DriveURL, "share_file", obj("fileId", id, "emailAddress", email, "role", role))
 	return err

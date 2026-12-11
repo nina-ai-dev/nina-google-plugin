@@ -297,7 +297,7 @@ func setup(t *testing.T) (*G, *fake, *[]string) {
 }
 
 // Its tools answer as its process did, through Nina's facilities: the person's access token Nina's (her token
-// facility; the module never reads the sign-in) on every server, Gmail in the stateless form, her local time with her zone's name, her agenda's and screen's JSON shapes.
+// facility; the module never reads the sign-in) on every server, Gmail, Calendar, Drive and Docs in the stateless form (where Google may ask the person to confirm a call), her local time with her zone's name, her agenda's and screen's JSON shapes.
 // CONTROLS: a task not on the list is not removed; mail Gmail withheld is said, not "no mail"; a sign-in missing is
 // said; a tool it has not is a failure.
 func TestItsToolsAnswerAsTheProcessDid(t *testing.T) {
@@ -347,14 +347,14 @@ func TestItsToolsAnswerAsTheProcessDid(t *testing.T) {
 	}
 	calls := strings.Join(f.calls, "\n")
 	for _, want := range []string{
-		`list_events {"startTime":"2026-12-05T16:30:00","endTime":"2026-12-08T16:30:00","orderBy":"startTime","pageSize":50,"timeZone":"Europe/Bucharest"} Bearer at1 false`,
+		`list_events {"startTime":"2026-12-05T16:30:00","endTime":"2026-12-08T16:30:00","orderBy":"startTime","pageSize":50,"timeZone":"Europe/Bucharest"} Bearer at1 true`,
 		`create_event {"summary":"Tea","startTime":"2026-12-06T17:00:00","endTime":"2026-12-06T18:00:00","notificationLevel":"NONE","timeZone":"Europe/Bucharest"}`,
 		`list_tasks {"filter":{"taskListId":"L2","state":"UNCOMPLETED"},"pageSize":100}`, // its settings' list, by title
 		`create_task {"title":"eggs","taskListId":"L2","deadlineDate":"2026-12-09","timeZone":"Europe/Bucharest"}`,
-		`complete_task {"taskId":"t1"}`,
+		`complete_task {"taskId":"t1"} Bearer at1 false`, // Tasks in the session form; Gmail, Calendar, Drive, Docs stateless
 		`list_calendars {"pageSize":250}`,
 		`search_files {"query":"(title contains 'Ana\\'s budget' or fullText contains 'Ana\\'s budget') and trashed = false","pageSize":8,"snippetVerbosity":"BRIEF","orderBy":"modifiedTime desc"}`,
-		`read_file_content {"fileId":"d1"}`,
+		`read_file_content {"fileId":"d1"} Bearer at1 true`,
 		`suggest_time {"attendeeEmails":["primary"],"startTime":"2026-12-05T16:30:00","endTime":"2026-12-08T16:30:00","timeZone":"Europe/Bucharest","durationMinutes":60,"preferences":{"startHour":"09:00","endHour":"18:00","excludeWeekends":true,"pageSize":8}}`,
 		`search_threads {"pageSize":10,"query":"is:unread"} Bearer at1 true`,
 		`create_draft {"body":"Yes","replyToMessageId":"m1"} Bearer at1 true`,
@@ -439,10 +439,11 @@ func TestHerWorldIsToldWhatIsComing(t *testing.T) {
 }
 
 // Her deeds on the person's desk (the maintainer, 2026-12-10): people invited to an event found by its title (and
-// day), a new document, a Doc's text revised, a file trashed or shared with one person.
+// day), a new document, a Doc's text revised, a file trashed or shared with one person or a group, to read or comment.
 // CONTROLS: an event not found or not one is no invitation; an address that is not one is refused; a replace of
 // text not in the document writes nothing; Docs' failure in its replies is said; a file Drive keeps from her
-// (drive.file) is said so, as is a role beyond writer; a document needs its words.
+// (drive.file) is said so; leave to edit (writer, owner) is never hers to give (her trust model: withheld(_, write)),
+// and the call is never made; a document needs its words.
 func TestHerDeedsOnTheDesk(t *testing.T) {
 	g, f, _ := setup(t)
 	for _, c := range []struct{ name, args, want string }{
@@ -464,8 +465,10 @@ func TestHerDeedsOnTheDesk(t *testing.T) {
 		{"google_doc_remove", `{"id":"n1"}`, "in the Drive trash: n1 (the person can bring it back"},
 		{"google_doc_remove", `{"id":"theirs"}`, "error: google_doc_remove: google trash_file: 403"},
 		{"google_doc_share", `{"id":"n1","email":"ana@example.org"}`, "shared with ana@example.org as reader: Google tells them"},
-		{"google_doc_share", `{"id":"n1","email":"ana@example.org","role":"Writer"}`, "shared with ana@example.org as writer"},
-		{"google_doc_share", `{"id":"n1","email":"ana@example.org","role":"owner"}`, "error: google_doc_share: role: reader, commenter or writer"},
+		{"google_doc_share", `{"id":"n1","email":"team@example.org","role":"Commenter"}`, "shared with team@example.org as commenter"},
+		{"google_doc_share", `{"id":"n1","email":"ana@example.org","role":"Writer"}`, "error: google_doc_share: leave to change a document is not Nina's to give"},
+		{"google_doc_share", `{"id":"n1","email":"ana@example.org","role":"owner"}`, "error: google_doc_share: leave to change a document is not Nina's to give"},
+		{"google_doc_share", `{"id":"n1","email":"ana@example.org","role":"everyone"}`, "error: google_doc_share: role: reader or commenter"},
 		{"google_doc_share", `{"id":"theirs","email":"ana@example.org"}`, "error: google_doc_share: google share_file: 403"},
 	} {
 		got, err := g.Tool(c.name, []byte(c.args))
@@ -488,7 +491,7 @@ func TestHerDeedsOnTheDesk(t *testing.T) {
 		`update_doc {"documentId":"d1","requests":[{"insertText":{"text":"\nGifts 200","endOfSegmentLocation":{}}}]}`,
 		`trash_file {"fileId":"n1"}`,
 		`share_file {"fileId":"n1","emailAddress":"ana@example.org","role":"reader"}`,
-		`share_file {"fileId":"n1","emailAddress":"ana@example.org","role":"writer"}`,
+		`share_file {"fileId":"n1","emailAddress":"team@example.org","role":"commenter"}`,
 	} {
 		if !strings.Contains(calls, want) {
 			t.Errorf("no call %s in:\n%s", want, calls)
@@ -497,7 +500,7 @@ func TestHerDeedsOnTheDesk(t *testing.T) {
 	if n := strings.Count(calls, "update_event "); n != 2 {
 		t.Errorf("CONTROL: %d invitations sent, want 2:\n%s", n, calls)
 	}
-	if strings.Contains(calls, "Rent 999") || strings.Contains(calls, `"owner"`) {
+	if strings.Contains(calls, "Rent 999") || strings.Contains(calls, `"owner"`) || strings.Contains(calls, `"writer"`) {
 		t.Errorf("CONTROL: a refused change reached Google:\n%s", calls)
 	}
 }

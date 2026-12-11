@@ -3,7 +3,7 @@
 # person's own project in Google's personal mode. Parts not yet here say where they live.
 name: google-services
 kind: full
-version: 0.12.0
+version: 0.13.0
 line: "Google: one search across your Gmail, Drive, Calendar and Chat; her Calendar, Tasks and Gmail (through Google's MCP servers), YouTube on her screen, photos into her albums"
 domains: [agenda]               # domains/<pkg>; images in domains/images.golden
 composed_in: [devices, workspaces/live/domains]   # nina-narratives
@@ -52,8 +52,8 @@ module:                         # a WASM module in Nina's own process, on her co
       description: "Put a document of the person's Drive in its trash (only when the person asked): the person can bring it back within 30 days. Only a document she made, or one the person opened with her: Drive refuses the rest."
       input_schema: {"properties": {"id": {"description": "the document's id, from google_docs_find", "type": "string"}}, "required": ["id"], "type": "object"}
     - name: google_doc_share
-      description: "Share a document of the person's Drive with one person by their address (only when the person asked), as reader (default), commenter or writer; Google tells them. Only a document she made, or one the person opened with her: Drive refuses the rest."
-      input_schema: {"properties": {"email": {"description": "their address", "type": "string"}, "id": {"description": "the document's id, from google_docs_find or google_doc_write", "type": "string"}, "role": {"description": "reader, commenter or writer (default reader)", "type": "string"}}, "required": ["id", "email"], "type": "object"}
+      description: "Share a document of the person's Drive with one person or a group by their address (only when the person asked), as reader (default) or commenter, never to edit; Google tells them, and may ask the person to confirm first (Nina asks them). Only a document she made, or one the person opened with her: Drive refuses the rest."
+      input_schema: {"properties": {"email": {"description": "their address", "type": "string"}, "id": {"description": "the document's id, from google_docs_find or google_doc_write", "type": "string"}, "role": {"description": "reader or commenter (default reader)", "enum": ["reader", "commenter"], "type": "string"}}, "required": ["id", "email"], "type": "object"}
     - name: google_tasks
       description: "The open tasks on one of the person's Google Tasks lists (default the first), with their due days."
       input_schema: {"properties": {"list": {"description": "a list's title or id (default the person's first)", "type": "string"}}, "required": [], "type": "object"}

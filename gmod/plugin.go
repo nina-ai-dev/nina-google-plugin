@@ -345,8 +345,13 @@ func (g *G) tool(name string, arg, raw func(string) string, num func(string, int
 		if id == "" || !strings.Contains(email, "@") {
 			return "", errors.New("id and email: the document's id and the address of the one it is shared with")
 		}
-		if role != "reader" && role != "commenter" && role != "writer" {
-			return "", errors.New("role: reader, commenter or writer")
+		switch role {
+		case "reader", "commenter":
+		case "writer", "editor", "owner", "organizer", "fileorganizer":
+			// her trust model (nina-narratives ontology/security: withheld(_, write)): never hers to give
+			return "", errors.New("leave to change a document is not Nina's to give: the person gives it in Drive themselves; she shares to read or to comment")
+		default:
+			return "", errors.New("role: reader or commenter")
 		}
 		if err := g.ShareDoc(id, email, role); err != nil {
 			return "", ownOnly(err, "share")

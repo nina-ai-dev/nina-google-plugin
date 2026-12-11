@@ -158,7 +158,7 @@ tools:
   google_doc_write: {deed: add, class: record}              # write_document
   google_doc_change: {deed: revise, class: document}        # change_document (lasting)
   google_doc_remove: {deed: remove, class: record}          # remove_document (lasting: Drive's trash, 30 days)
-  google_doc_share: {deed: publish, class: record}          # share_document (lasting; with one person, never by link)
+  google_doc_share: {deed: publish, class: record}          # share_document (lasting; a person or a group, to read or comment; never to edit, never by link)
   google_tasks: read
   google_task_lists: read
   google_task_add: {deed: add, class: entry}
