@@ -465,8 +465,8 @@ func TestHerDeedsOnTheDesk(t *testing.T) {
 		{"google_doc_change", `{"id":"d1","replace":"Rent 999","with":"Rent 1"}`, `error: google_doc_change: no "Rent 999" in it: nothing changed`},
 		{"google_doc_change", `{"id":"d1"}`, "error: google_doc_change: replace (with with) or add"},
 		{"google_doc_change", `{"id":"bad","add":"x"}`, "error: google_doc_change: Docs: invalid range"},
-		{"google_doc_remove", `{"id":"n1"}`, "in the Drive trash: n1 (the person can bring it back"},
-		{"google_doc_remove", `{"id":"theirs"}`, "error: google_doc_remove: google trash_file: 403"},
+		{"google_doc_remove", `{"id":"n1"}`, `moved into the folder "Nina archive" in the person's Drive: n1 (nothing deleted`},
+		{"google_doc_remove", `{"id":"theirs"}`, "error: google_doc_remove: google update_file: 403"},
 		{"google_doc_archive", `{"id":"d1"}`, `moved into the folder "Nina archive" in the person's Drive: d1 (nothing deleted`},
 		{"google_doc_archive", `{"id":"d2"}`, `moved into the folder "Nina archive"`},
 		{"google_doc_archive", `{"id":"theirs"}`, "error: google_doc_archive: google update_file: 403"},
@@ -488,6 +488,9 @@ func TestHerDeedsOnTheDesk(t *testing.T) {
 		}
 	}
 	calls := strings.Join(f.calls, "\n")
+	if strings.Contains(calls, "trash_file") {
+		t.Errorf("CONTROL: she trashed a file (removing is archiving):\n%s", calls)
+	}
 	if n := strings.Count(calls, `create_file {"title":"Nina archive"`); n != 1 {
 		t.Errorf("her archive folder made %d times (once, then kept)", n)
 	}
@@ -497,7 +500,7 @@ func TestHerDeedsOnTheDesk(t *testing.T) {
 		`create_file {"title":"Packing list","textContent":"socks\ntea","contentMimeType":"text/plain"}`,
 		`update_doc {"documentId":"d1","requests":[{"replaceAllText":{"replaceText":"Rent 950","containsText":{"text":"Rent 900","matchCase":true}}}]}`,
 		`update_doc {"documentId":"d1","requests":[{"insertText":{"text":"\nGifts 200","endOfSegmentLocation":{}}}]}`,
-		`trash_file {"fileId":"n1"}`,
+		`update_file {"fileId":"n1","parentId":"n1"}`,
 		`create_file {"title":"Nina archive","mimeType":"application/vnd.google-apps.folder"}`,
 		`update_file {"fileId":"d1","parentId":"n1"}`,
 		`update_file {"fileId":"d2","parentId":"n1"}`,

@@ -332,16 +332,7 @@ func (g *G) tool(name string, arg, raw func(string) string, num func(string, int
 			did = append(did, "added at its end")
 		}
 		return "changed: " + strings.Join(did, "; "), nil
-	case "google_doc_remove":
-		id := arg("id")
-		if id == "" {
-			return "", errors.New("id: a document's id, from google_docs_find")
-		}
-		if err := g.TrashDoc(id); err != nil {
-			return "", ownOnly(err, "remove")
-		}
-		return "in the Drive trash: " + id + " (the person can bring it back from Drive's trash within 30 days)", nil
-	case "google_doc_archive":
+	case "google_doc_archive", "google_doc_remove": // removing is archiving: nothing of hers deletes (the maintainer, 2026-12-11)
 		id := arg("id")
 		if id == "" {
 			return "", errors.New("id: a document's id, from google_docs_find")

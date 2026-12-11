@@ -423,7 +423,7 @@ func (g *G) ReadDoc(id string) (title, text, url string, err error) {
 
 // ---- Her deeds on the person's desk (the maintainer, 2026-12-10: "Calendar and document actions: go. Revising a
 // record: go"; scopes documents + drive.file): an event's people invited; a new document; a Google Doc's text revised
-// (any Doc: documents); a file trashed or shared only when she made it or the person opened it with her (drive.file:
+// (any Doc: documents); a file archived or shared only when she made it or the person opened it with her (drive.file:
 // Google refuses the rest, and its refusal is said).
 
 // Event is one of a calendar's events as she finds it to change it.
@@ -536,13 +536,9 @@ func (g *G) ReviseDoc(id, old, with, more string) (int, error) {
 	return n, nil
 }
 
-// TrashDoc: a file into the person's Drive trash (Drive keeps it there 30 days: the person can bring it back).
-func (g *G) TrashDoc(id string) error {
-	_, err := g.call(g.DriveURL, "trash_file", obj("fileId", id))
-	return err
-}
-
-// ArchiveFolder is her archive folder in the person's Drive.
+// ArchiveFolder is her archive folder in the person's Drive: the documents put away, to be deleted by the person
+// (the maintainer, 2026-12-11: "create special folder and drop all documents there, destined to delete"). Removing a
+// document is putting it here: she never trashes or deletes one.
 const ArchiveFolder = "Nina archive"
 
 // ArchiveDoc: a file moved into her archive folder (Drive's update_file: a new parent replaces the old, a move;
