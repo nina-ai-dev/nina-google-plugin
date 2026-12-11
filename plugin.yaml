@@ -49,10 +49,7 @@ module:                         # a WASM module in Nina's own process, on her co
       description: "Change a Google Doc of the person's (only when the person asked; its id from google_docs_find): replace a piece of its text, as it is in it, with another, and/or add text at its end. Text not in it changes nothing."
       input_schema: {"properties": {"add": {"description": "text to add at its end", "type": "string"}, "id": {"description": "the document's id, from google_docs_find", "type": "string"}, "replace": {"description": "the text to replace, exactly as it is in the document", "type": "string"}, "with": {"description": "what replaces it (empty: it is taken out)", "type": "string"}}, "required": ["id"], "type": "object"}
     - name: google_doc_remove
-      description: "Remove a document of the person's Drive (only when the person asked): it is put in her folder \"Nina archive\", the documents waiting to be deleted by the person; nothing is deleted or trashed by her. Only a document she made, or one the person opened with her: Drive refuses the rest."
-      input_schema: {"properties": {"id": {"description": "the document's id, from google_docs_find", "type": "string"}}, "required": ["id"], "type": "object"}
-    - name: google_doc_archive
-      description: "Put a document of the person's Drive away in her folder \"Nina archive\" (only when the person asked): moved, nothing deleted; the person can move it back out in Drive. Only a document she made, or one the person opened with her: Drive refuses the rest."
+      description: "Put a document of the person's Drive in its trash (only when the person asked): the person can bring it back within 30 days. Only a document she made, or one the person opened with her: Drive refuses the rest."
       input_schema: {"properties": {"id": {"description": "the document's id, from google_docs_find", "type": "string"}}, "required": ["id"], "type": "object"}
     - name: google_doc_share
       description: "Share a document of the person's Drive with one person by their address (only when the person asked), as reader (default), commenter or writer; Google tells them. Only a document she made, or one the person opened with her: Drive refuses the rest."

@@ -423,7 +423,7 @@ func (g *G) ReadDoc(id string) (title, text, url string, err error) {
 
 // ---- Her deeds on the person's desk (the maintainer, 2026-12-10: "Calendar and document actions: go. Revising a
 // record: go"; scopes documents + drive.file): an event's people invited; a new document; a Google Doc's text revised
-// (any Doc: documents); a file archived or shared only when she made it or the person opened it with her (drive.file:
+// (any Doc: documents); a file trashed or shared only when she made it or the person opened it with her (drive.file:
 // Google refuses the rest, and its refusal is said).
 
 // Event is one of a calendar's events as she finds it to change it.
@@ -536,35 +536,9 @@ func (g *G) ReviseDoc(id, old, with, more string) (int, error) {
 	return n, nil
 }
 
-// ArchiveFolder is her archive folder in the person's Drive: the documents put away, to be deleted by the person
-// (the maintainer, 2026-12-11: "create special folder and drop all documents there, destined to delete"). Removing a
-// document is putting it here: she never trashes or deletes one.
-const ArchiveFolder = "Nina archive"
-
-// ArchiveDoc: a file moved into her archive folder (Drive's update_file: a new parent replaces the old, a move;
-// nothing deleted). The folder is found by its title, or made once by her (drive.file: a folder she made is hers to
-// put files in).
-func (g *G) ArchiveDoc(id string) error {
-	if g.archive == "" {
-		r, err := g.call(g.DriveURL, "search_files", obj("query", "title = "+quoted(ArchiveFolder)+
-			" and mimeType = 'application/vnd.google-apps.folder' and trashed = false", "pageSize=", "1"))
-		if err != nil {
-			return err
-		}
-		if r.n("files") > 0 {
-			g.archive = r.s(i("files", 0) + ".id")
-		}
-	}
-	if g.archive == "" {
-		r, err := g.call(g.DriveURL, "create_file", obj("title", ArchiveFolder, "mimeType", "application/vnd.google-apps.folder"))
-		if err != nil {
-			return err
-		}
-		if g.archive = r.s("id"); g.archive == "" {
-			return errors.New("Drive made no archive folder")
-		}
-	}
-	_, err := g.call(g.DriveURL, "update_file", obj("fileId", id, "parentId", g.archive))
+// TrashDoc: a file into the person's Drive trash (Drive keeps it there 30 days: the person can bring it back).
+func (g *G) TrashDoc(id string) error {
+	_, err := g.call(g.DriveURL, "trash_file", obj("fileId", id))
 	return err
 }
 

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -227,9 +226,6 @@ func setup(t *testing.T) (*G, *fake, *[]string) {
 	f.tools[TasksURL+" create_task"], f.tools[TasksURL+" complete_task"] = ok, ok
 	f.tools[CalendarURL+" create_event"] = ok
 	f.tools[DriveURL+" search_files"] = func(a map[string]any) (any, error) {
-		if strings.Contains(fmt.Sprint(a["query"]), "vnd.google-apps.folder") { // her archive folder: none yet
-			return map[string]any{"files": []any{}}, nil
-		}
 		return map[string]any{"files": []any{map[string]any{"id": "d1", "title": "Budget 2027", "modifiedTime": "2026-12-01T09:00:00Z",
 			"contentSnippet": "  the  plan\nfor 2027 ", "viewUrl": "https://docs/d1"}}}, nil
 	}
@@ -246,7 +242,7 @@ func setup(t *testing.T) (*G, *fake, *[]string) {
 		}
 		return map[string]any{}, nil
 	}
-	f.tools[DriveURL+" trash_file"], f.tools[DriveURL+" share_file"], f.tools[DriveURL+" update_file"] = theirs, theirs, theirs
+	f.tools[DriveURL+" trash_file"], f.tools[DriveURL+" share_file"] = theirs, theirs
 	f.tools[DriveURL+" create_file"] = func(a map[string]any) (any, error) {
 		return map[string]any{"id": "n1", "title": a["title"], "viewUrl": "https://docs/n1"}, nil
 	}
@@ -465,12 +461,8 @@ func TestHerDeedsOnTheDesk(t *testing.T) {
 		{"google_doc_change", `{"id":"d1","replace":"Rent 999","with":"Rent 1"}`, `error: google_doc_change: no "Rent 999" in it: nothing changed`},
 		{"google_doc_change", `{"id":"d1"}`, "error: google_doc_change: replace (with with) or add"},
 		{"google_doc_change", `{"id":"bad","add":"x"}`, "error: google_doc_change: Docs: invalid range"},
-		{"google_doc_remove", `{"id":"n1"}`, `moved into the folder "Nina archive" in the person's Drive: n1 (nothing deleted`},
-		{"google_doc_remove", `{"id":"theirs"}`, "error: google_doc_remove: google update_file: 403"},
-		{"google_doc_archive", `{"id":"d1"}`, `moved into the folder "Nina archive" in the person's Drive: d1 (nothing deleted`},
-		{"google_doc_archive", `{"id":"d2"}`, `moved into the folder "Nina archive"`},
-		{"google_doc_archive", `{"id":"theirs"}`, "error: google_doc_archive: google update_file: 403"},
-		{"google_doc_archive", `{}`, "error: google_doc_archive: id:"},
+		{"google_doc_remove", `{"id":"n1"}`, "in the Drive trash: n1 (the person can bring it back"},
+		{"google_doc_remove", `{"id":"theirs"}`, "error: google_doc_remove: google trash_file: 403"},
 		{"google_doc_share", `{"id":"n1","email":"ana@example.org"}`, "shared with ana@example.org as reader: Google tells them"},
 		{"google_doc_share", `{"id":"n1","email":"ana@example.org","role":"Writer"}`, "shared with ana@example.org as writer"},
 		{"google_doc_share", `{"id":"n1","email":"ana@example.org","role":"owner"}`, "error: google_doc_share: role: reader, commenter or writer"},
@@ -488,22 +480,13 @@ func TestHerDeedsOnTheDesk(t *testing.T) {
 		}
 	}
 	calls := strings.Join(f.calls, "\n")
-	if strings.Contains(calls, "trash_file") {
-		t.Errorf("CONTROL: she trashed a file (removing is archiving):\n%s", calls)
-	}
-	if n := strings.Count(calls, `create_file {"title":"Nina archive"`); n != 1 {
-		t.Errorf("her archive folder made %d times (once, then kept)", n)
-	}
 	for _, want := range []string{
 		`update_event {"eventId":"e1","addedAttendees":[{"email":"ana@example.org"},{"email":"bo@example.org"}],"notificationLevel":"ALL"}`,
 		`update_event {"eventId":"e2","addedAttendees":[{"email":"ana@example.org"}],"notificationLevel":"ALL"}`,
 		`create_file {"title":"Packing list","textContent":"socks\ntea","contentMimeType":"text/plain"}`,
 		`update_doc {"documentId":"d1","requests":[{"replaceAllText":{"replaceText":"Rent 950","containsText":{"text":"Rent 900","matchCase":true}}}]}`,
 		`update_doc {"documentId":"d1","requests":[{"insertText":{"text":"\nGifts 200","endOfSegmentLocation":{}}}]}`,
-		`update_file {"fileId":"n1","parentId":"n1"}`,
-		`create_file {"title":"Nina archive","mimeType":"application/vnd.google-apps.folder"}`,
-		`update_file {"fileId":"d1","parentId":"n1"}`,
-		`update_file {"fileId":"d2","parentId":"n1"}`,
+		`trash_file {"fileId":"n1"}`,
 		`share_file {"fileId":"n1","emailAddress":"ana@example.org","role":"reader"}`,
 		`share_file {"fileId":"n1","emailAddress":"ana@example.org","role":"writer"}`,
 	} {
