@@ -19,4 +19,4 @@ steps:
   - {say: "the event named was the person's own: the host left it", world: ["+theirs(nina_cal)"]}
   - {say: "and that is said, after done", beat: true, rule: "left_theirs[C=nina_cal]", going: {}}
   - {say: "the host could not write it, after done", world: ["+failed(shopping)"]}
-  - {say: "so done is no proof, and she is told nothing", beat: true, rule: "write_failed[C=shopping]", going: {}}
+  - {say: "so done is no proof: her answer waits for the host's outcome (nina-live core agendaTold, 2026-12-13)", beat: true, rule: "write_failed[C=shopping]", going: {}}

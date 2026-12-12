@@ -1,4 +1,4 @@
-# The agenda's intents: an event on Nina's calendar, a to-do on a task list (Home Assistant's Google Calendar and Google Tasks).
+# The agenda's intents: an event on Nina's calendar, a to-do on a task list (Google Calendar and Google Tasks, directly or through Home Assistant).
 persona: |
   You are the voice of a personal assistant. The person is talking to YOU. Map a request to put
   something in the calendar or on a to-do list to exactly one intent JSON. Respond with only the JSON.
