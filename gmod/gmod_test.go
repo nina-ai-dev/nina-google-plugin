@@ -28,10 +28,21 @@ type fake struct {
 	// renewTo: her next token when asked to renew
 	access, renewTo string
 	specs, read     []string
+	// project: the person's project Nina gives (`google project`; "" none); userProject: each MCP call's
+	// x-goog-user-project ("" none); oldHost: a Nina whose token facility knows no `project`
+	project     string
+	userProject []string
+	oldHost     bool
 }
 
 func (f *fake) Token(spec string, out []byte) (int, error) {
 	f.specs = append(f.specs, spec)
+	if spec == "google project" {
+		if f.oldHost {
+			return 0, errors.New("token: NAME, or NAME renew")
+		}
+		return copy(out, f.project), nil
+	}
 	if f.access == "" {
 		return 0, errors.New("token: not signed in to Google")
 	}
@@ -105,10 +116,13 @@ func (f *fake) MCP(req, out []byte) (int, error) {
 	head, args, _ := bytes.Cut(req, []byte("\n\n"))
 	lines := strings.Split(string(head), "\n")
 	server, tool, _ := strings.Cut(lines[0], " ")
-	auth, stateless := "", false
+	auth, stateless, project := "", false, ""
 	for _, l := range lines[1:] {
 		if strings.HasPrefix(l, "Authorization: ") {
 			auth = strings.TrimPrefix(l, "Authorization: ")
+		}
+		if strings.HasPrefix(l, "x-goog-user-project: ") {
+			project = strings.TrimPrefix(l, "x-goog-user-project: ")
 		}
 		stateless = stateless || l == "Mcp-Form: stateless"
 	}
@@ -117,10 +131,15 @@ func (f *fake) MCP(req, out []byte) (int, error) {
 		f.t.Errorf("%s: its arguments are not JSON: %s", tool, args)
 	}
 	f.calls = append(f.calls, tool+" "+string(args)+" "+auth+" "+strconv.FormatBool(stateless))
+	f.userProject = append(f.userProject, project)
 	h := f.tools[server+" "+tool]
 	if h == nil {
 		return 0, errors.New("no tool " + tool + " at " + server)
 	}
+	if a == nil {
+		a = map[string]any{}
+	}
+	a["_userProject"] = project
 	v, err := h(a)
 	if err != nil {
 		return 0, err
@@ -367,8 +386,8 @@ func TestItsToolsAnswerAsTheProcessDid(t *testing.T) {
 	if strings.Contains(all, "/token") || strings.Contains(all, "rt/1") || strings.Contains(strings.Join(f.read, " "), "google-token.json") {
 		t.Errorf("the module reached for the sign-in itself (read %v):\n%s", f.read, all)
 	}
-	for _, s := range f.specs {
-		if s != "google" {
+	for _, s := range f.specs { // an access token, and the project its calls count on: nothing of the sign-in itself
+		if s != "google" && s != "google project" {
 			t.Errorf("asked Nina for %q", s)
 		}
 	}
@@ -655,5 +674,52 @@ func TestHerCalendarWhenTheListsFail(t *testing.T) {
 	if !strings.HasPrefix(got, `{"Lists":[],"Calendars":[{"ID":"primary","Name":"Google Calendar"}],"Unreached":["task lists: `) ||
 		!strings.Contains(got, "403") {
 		t.Errorf("got %s", got)
+	}
+}
+
+// Her Workspace MCP calls count on the person's own project (x-goog-user-project), her setup's tasks project where it
+// turned their MCP APIs on, not on Nina's sign-in client's (the user, 2026-12-13: Gmail refused with "Gmail MCP API
+// has not been used in project" Nina's own). A project just made that refuses it yet: the call again without it, in
+// her log; any other refusal stands. None known, or an older Nina: no header, as before.
+func TestHerMCPCallsCountOnThePersonsOwnProject(t *testing.T) {
+	refuseProject, refuseAPI := false, false
+	g, f, _ := setup(t)
+	f.tools[CalendarURL+" list_events"] = func(a map[string]any) (any, error) {
+		if a["_userProject"] != "" && refuseProject {
+			return nil, errors.New(`mcp calendarmcp.googleapis.com: 403 Forbidden {"error":{"code":403,"message":"Caller does not have required permission to use project p-tasks. Grant the caller the roles/serviceusage.serviceUsageConsumer role, or a custom role with the serviceusage.services.use permission`)
+		}
+		if refuseAPI {
+			return nil, errors.New(`mcp calendarmcp.googleapis.com: 403 Forbidden {"error":{"code":403,"message":"Google Calendar MCP API has not been used in project p-tasks before or it is disabled.","status":"PERMISSION_DENIED"`)
+		}
+		return map[string]any{"events": []any{}}, nil
+	}
+	events := func() error { _, err := g.Events("primary", time.Hour, 5); return err }
+	last := func() string { return f.userProject[len(f.userProject)-1] }
+
+	f.project = "p-tasks"
+	if err := events(); err != nil || len(f.userProject) != 1 || last() != "p-tasks" {
+		t.Fatalf("her call named %v as its project (%v), not the person's p-tasks", f.userProject, err)
+	}
+	refuseProject, f.userProject, f.logs = true, nil, nil
+	if err := events(); err != nil || strings.Join(f.userProject, ",") != "p-tasks," {
+		t.Fatalf("a project that refuses the quota yet: calls %q, %v (want it, then again without it)", f.userProject, err)
+	}
+	if len(f.logs) != 1 || !strings.Contains(f.logs[0], "project p-tasks cannot carry the call's quota yet") {
+		t.Fatalf("sent again without the project, unsaid: %q", f.logs)
+	}
+	refuseProject, refuseAPI, f.userProject = false, true, nil
+	if err := events(); err == nil || len(f.userProject) != 1 || !strings.Contains(err.Error(), "has not been used in project p-tasks") {
+		t.Fatalf("a service off in the person's project is said, not hidden by a call on Nina's: calls %q, %v", f.userProject, err)
+	}
+	refuseAPI = false
+	for _, c := range []struct {
+		name    string
+		project string
+		old     bool
+	}{{"none known", "", false}, {"an older Nina", "p-tasks", true}} {
+		f.project, f.oldHost, f.userProject = c.project, c.old, nil
+		if err := events(); err != nil || len(f.userProject) != 1 || last() != "" {
+			t.Fatalf("%s: her call named %q, %v", c.name, f.userProject, err)
+		}
 	}
 }

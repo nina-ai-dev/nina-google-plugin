@@ -18,7 +18,7 @@ type Host interface {
 	JSON(doc []byte, path string, out []byte) (int, error)
 	MCP(req, out []byte) (int, error)
 	DataGet(name string, out []byte) (int, error)
-	Token(spec string, out []byte) (int, error) // an access token of a sign-in Nina holds ("google", "google renew")
+	Token(spec string, out []byte) (int, error) // an access token of a sign-in Nina holds ("google", "google renew"; "google project": its quota project, 0 bytes none)
 	Relay(from, to, out []byte) (status, n int, err error)
 	Tell(action string, arg []byte) error
 	Clock(out []byte) (int, error)

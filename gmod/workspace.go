@@ -21,26 +21,64 @@ const (
 // ErrWithheld: Gmail's MCP found mail but gave none of it.
 var ErrWithheld = errors.New("mail withheld")
 
-// call: one of Google's tools through her MCP client, with the person's token; its result.
+// call: one of Google's tools through her MCP client, with the person's token; its result. Her calls count on the
+// person's own project when Nina knows one (x-goog-user-project: her setup's tasks project, where it turned on each
+// chosen service's MCP API); a project that refuses to carry them yet (just made: its owner's serviceusage permission
+// still propagating, or its Service Usage API not on) gets the call again without it, said in her log, as the process
+// client did (google/apikey.go). With none known, they count on the sign-in client's project, as before.
 func (g *G) call(server, tool string, args []byte) (doc, error) {
 	tok, err := g.token()
 	if err != nil {
 		return doc{}, err
 	}
-	req := []byte(server + " " + tool + "\nAuthorization: Bearer " + tok)
-	if server == g.GmailURL || server == g.DriveURL || server == g.DocsURL || server == g.CalendarURL {
-		// the stateless form: the server may ask the person to confirm a call (a share, a trash), and Nina asks them
-		req = append(req, "\nMcp-Form: stateless"...)
-	}
 	if len(args) == 0 {
 		args = []byte("{}")
 	}
-	req = append(append(req, '\n', '\n'), args...)
-	n, err := g.H.MCP(req, ansBuf[:])
+	project := g.project()
+	n, err := g.H.MCP(g.mcpReq(server, tool, tok, project, args), ansBuf[:])
+	if err != nil && project != "" && userProjectRefused(err) {
+		g.H.Log("google " + tool + ": project " + project + " cannot carry the call's quota yet (" + reasonOf(err) +
+			"): sent again without x-goog-user-project")
+		n, err = g.H.MCP(g.mcpReq(server, tool, tok, "", args), ansBuf[:])
+	}
 	if err != nil {
 		return doc{}, errors.New("google " + tool + ": " + err.Error())
 	}
 	return doc{g.H, append([]byte(nil), ansBuf[:n]...)}, nil
+}
+
+// mcpReq: one call's request for her MCP client (project "": none named).
+func (g *G) mcpReq(server, tool, tok, project string, args []byte) []byte {
+	req := []byte(server + " " + tool + "\nAuthorization: Bearer " + tok)
+	if project != "" {
+		req = append(req, "\nx-goog-user-project: "+project...)
+	}
+	if server == g.GmailURL || server == g.DriveURL || server == g.DocsURL || server == g.CalendarURL {
+		// the stateless form: the server may ask the person to confirm a call (a share, a trash), and Nina asks them
+		req = append(req, "\nMcp-Form: stateless"...)
+	}
+	return append(append(req, '\n', '\n'), args...)
+}
+
+// userProjectRefused: Google refused the call's x-goog-user-project, not the call (google/projects.go
+// UserProjectRefused, on her MCP client's words: the status and the start of Google's answer).
+func userProjectRefused(err error) bool {
+	m := err.Error()
+	return strings.Contains(m, "403") && (strings.Contains(m, "serviceusage") || strings.Contains(m, "USER_PROJECT_DENIED"))
+}
+
+// reasonOf: the refusal's reason in her log (Google's reason word when it is there).
+func reasonOf(err error) string {
+	m := err.Error()
+	for _, r := range []string{"USER_PROJECT_DENIED", "SERVICE_DISABLED", "PERMISSION_DENIED"} {
+		if strings.Contains(m, r) {
+			return r
+		}
+	}
+	if strings.Contains(m, "serviceusage") {
+		return "serviceusage"
+	}
+	return "403"
 }
 
 // ---- Calendar

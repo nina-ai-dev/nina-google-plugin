@@ -16,6 +16,17 @@ func (g *G) token() (string, error) { return g.tok("google") }
 // renew: a new access token (Google refused the last one: revoked, or it ended early).
 func (g *G) renew() (string, error) { return g.tok("google renew") }
 
+// project: the person's own Google Cloud project her calls count on (x-goog-user-project): her setup's tasks project,
+// as Nina keeps it with the sign-in (`google project`); "" none known (a sign-in from before that step), or a Nina that
+// does not say (her token facility refuses the request): her calls then count on the sign-in client's project.
+func (g *G) project() string {
+	n, err := g.H.Token("google project", valBuf[:])
+	if err != nil || n == 0 {
+		return ""
+	}
+	return strings.TrimSpace(string(valBuf[:n]))
+}
+
 func (g *G) tok(spec string) (string, error) {
 	n, err := g.H.Token(spec, valBuf[:])
 	if err != nil {
