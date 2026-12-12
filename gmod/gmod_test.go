@@ -347,7 +347,7 @@ func TestItsToolsAnswerAsTheProcessDid(t *testing.T) {
 	}
 	calls := strings.Join(f.calls, "\n")
 	for _, want := range []string{
-		`list_events {"startTime":"2026-12-05T16:30:00","endTime":"2026-12-08T16:30:00","orderBy":"startTime","pageSize":50,"timeZone":"Europe/Bucharest"} Bearer at1 true`,
+		`list_events {"startTime":"2026-12-05T16:30:00","endTime":"2026-12-09T00:00:00","orderBy":"startTime","pageSize":50,"timeZone":"Europe/Bucharest"} Bearer at1 true`, // whole days: to the end of the third day ahead
 		`create_event {"summary":"Tea","startTime":"2026-12-06T17:00:00","endTime":"2026-12-06T18:00:00","notificationLevel":"NONE","timeZone":"Europe/Bucharest","description":"(set by Nina)"}`,
 		`list_tasks {"filter":{"taskListId":"L2","state":"UNCOMPLETED"},"pageSize":100}`, // its settings' list, by title
 		`create_task {"title":"eggs","taskListId":"L2","deadlineDate":"2026-12-09","timeZone":"Europe/Bucharest"}`,
@@ -355,7 +355,7 @@ func TestItsToolsAnswerAsTheProcessDid(t *testing.T) {
 		`list_calendars {"pageSize":250}`,
 		`search_files {"query":"(title contains 'Ana\\'s budget' or fullText contains 'Ana\\'s budget') and trashed = false","pageSize":8,"snippetVerbosity":"BRIEF","orderBy":"modifiedTime desc"}`,
 		`read_file_content {"fileId":"d1"} Bearer at1 true`,
-		`suggest_time {"attendeeEmails":["primary"],"startTime":"2026-12-05T16:30:00","endTime":"2026-12-08T16:30:00","timeZone":"Europe/Bucharest","durationMinutes":60,"preferences":{"startHour":"09:00","endHour":"18:00","excludeWeekends":true,"pageSize":8}}`,
+		`suggest_time {"attendeeEmails":["primary"],"startTime":"2026-12-05T16:30:00","endTime":"2026-12-09T00:00:00","timeZone":"Europe/Bucharest","durationMinutes":60,"preferences":{"startHour":"09:00","endHour":"18:00","excludeWeekends":true,"pageSize":8}}`,
 		`search_threads {"pageSize":10,"query":"is:unread"} Bearer at1 true`,
 		`create_draft {"body":"Yes","replyToMessageId":"m1"} Bearer at1 true`,
 	} {
@@ -558,6 +558,40 @@ func TestSheTakesOnlyHerOwnEventOffTheCalendar(t *testing.T) {
 	}
 	if last := f.calls[len(f.calls)-1]; !strings.Contains(last, `"description":"bring cake (set by Nina)"`) {
 		t.Errorf("her event is added without her mark: %s", last)
+	}
+}
+
+// One day ahead is the rest of today and all of tomorrow: asked at nine in the morning what is on tomorrow, an
+// event at ten tomorrow is within it (the window was 24 hours from now, and a task answered "nothing tomorrow").
+// CONTROL: nothing in it is said with the day it ends on, not as "the next 1 days".
+func TestADayAheadIsAllOfTomorrow(t *testing.T) {
+	g, f, _ := setup(t)
+	f.now = time.Date(2027, 3, 8, 9, 0, 0, 0, time.FixedZone("", 3600))
+	var asked map[string]any
+	f.tools[CalendarURL+" list_events"] = func(a map[string]any) (any, error) {
+		asked = a
+		if a["endTime"].(string) < "2027-03-09T10:00:00" {
+			return map[string]any{"events": []any{}}, nil
+		}
+		return map[string]any{"events": []any{map[string]any{"id": "e1", "summary": "Dentist", "start": map[string]any{"dateTime": "2027-03-09T10:00:00+01:00"}}}}, nil
+	}
+	got, err := g.Tool("google_calendar_events", []byte(`{"days":"1"}`))
+	if err != nil || !strings.Contains(got, "Dentist") {
+		t.Fatalf("one day ahead at nine: %q, %v (asked to %v)", got, err, asked["endTime"])
+	}
+	if asked["startTime"] != "2027-03-08T09:00:00" || asked["endTime"] != "2027-03-10T00:00:00" {
+		t.Fatalf("asked from %v to %v", asked["startTime"], asked["endTime"])
+	}
+	f.tools[CalendarURL+" list_events"] = func(map[string]any) (any, error) { return map[string]any{"events": []any{}}, nil }
+	if got, _ := g.Tool("google_calendar_events", []byte(`{"days":"1"}`)); got != "no events from now to the end of Tue 9 Mar" {
+		t.Fatalf("CONTROL: nothing in it: %q", got)
+	}
+	f.tools[CalendarURL+" suggest_time"] = func(a map[string]any) (any, error) { // her free time ends where her events do
+		asked = a
+		return map[string]any{"timeSlots": []any{}}, nil
+	}
+	if _, err := g.Tool("google_free_time", []byte(`{"days":"1"}`)); err != nil || asked["endTime"] != "2027-03-10T00:00:00" {
+		t.Fatalf("free time one day ahead asked to %v (%v)", asked["endTime"], err)
 	}
 }
 

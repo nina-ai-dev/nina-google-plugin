@@ -112,6 +112,13 @@ func (g *G) Calendars() ([]string, error) {
 	return out, nil
 }
 
+// through: where "days ahead" ends: the end of the day that is days after now's, so the rest of today and each of
+// those days whole. Days times 24 hours ended in the middle of the last one: asked at nine for one day ahead,
+// tomorrow's ten o'clock was not in it, and a task answered "nothing tomorrow".
+func through(now time.Time, days int) time.Time {
+	return time.Date(now.Year(), now.Month(), now.Day()+days+1, 0, 0, 0, 0, now.Location())
+}
+
 // FreeTime: the person's free slots of at least minutes within days from now, by Google's suggest_time on her own
 // calendar ("primary"; no one else's), in words ("Tue 10:00-12:30"). from, to: hours "HH:MM" ("" any).
 func (g *G) FreeTime(days, minutes, n int, from, to string, weekdays bool) ([]string, error) {
@@ -122,7 +129,7 @@ func (g *G) FreeTime(days, minutes, n int, from, to string, weekdays bool) ([]st
 	}
 	pref := obj("startHour", from, "endHour", to, "excludeWeekends=", only, "pageSize=", strconv.Itoa(n))
 	r, err := g.call(g.CalendarURL, "suggest_time", obj("attendeeEmails=", strs([]string{"primary"}),
-		"startTime", now.Format(local), "endTime", now.Add(time.Duration(days)*24*time.Hour).Format(local),
+		"startTime", now.Format(local), "endTime", through(now, days).Format(local),
 		"timeZone", zone, "durationMinutes=", strconv.Itoa(minutes), "preferences=", string(pref)))
 	if err != nil {
 		return nil, err
