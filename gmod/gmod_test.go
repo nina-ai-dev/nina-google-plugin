@@ -529,7 +529,7 @@ func TestSheTakesOnlyHerOwnEventOffTheCalendar(t *testing.T) {
 		{`{"event":"lunch"}`, "nothing removed: Team lunch (2026-12-10 12:00) has people invited; cancelling it is the person's"},
 		{`{"event":"water"}`, "nothing removed: several events have those words: Water the plants (2026-12-08 09:00); Water the garden (2026-12-09 09:00). Ask the person which one, then call again with its day (day YYYY-MM-DD)"},
 		{`{"event":"yoga"}`, `nothing removed: no event with "yoga" in the next 60 days`},
-		{`{}`, "error: google_calendar_remove: event: words of the event's title"}, // CONTROL: a malformed call is a failure still
+		{`{}`, "error: google_calendar_remove: event: words of the event's title"},                     // CONTROL: a malformed call is a failure still
 		{`{"event":"dentist","calendar":"fam@group.calendar.google.com"}`, "nothing removed: Dentist"}, // no other calendar is reached
 	} {
 		got, err := g.Tool("google_calendar_remove", []byte(c.args))
