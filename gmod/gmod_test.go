@@ -504,3 +504,21 @@ func TestHerDeedsOnTheDesk(t *testing.T) {
 		t.Errorf("CONTROL: a refused change reached Google:\n%s", calls)
 	}
 }
+
+// TestHerCalendarWhenTheListsFail: task lists that fail (the Tasks API not enabled in the person's project) leave her
+// no lists, said in Unreached; her calendar is still given (metis-releaser, Nina Pocket 2026-12-12: she said "no
+// calendar is connected yet"). CONTROL: with the lists answering, no Unreached (TestItsToolsAnswerAsTheProcessDid).
+func TestHerCalendarWhenTheListsFail(t *testing.T) {
+	g, f, _ := setup(t)
+	f.tools[TasksURL+" list_task_lists"] = func(map[string]any) (any, error) {
+		return nil, errors.New("403: the Tasks API is not enabled")
+	}
+	got, err := g.Tool("nina_agenda_names", []byte(`{}`))
+	if err != nil {
+		t.Fatalf("an error, not the calendar: %v", err)
+	}
+	if !strings.HasPrefix(got, `{"Lists":[],"Calendars":[{"ID":"primary","Name":"Google Calendar"}],"Unreached":["task lists: `) ||
+		!strings.Contains(got, "403") {
+		t.Errorf("got %s", got)
+	}
+}

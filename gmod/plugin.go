@@ -467,10 +467,9 @@ func (g *G) tool(name string, arg, raw func(string) string, num func(string, int
 
 	// her agenda (nina-live app/skills.go reads these shapes)
 	case "nina_agenda_names":
+		// the calendar is hers whatever the task lists say: lists that fail (the Tasks API not enabled in the
+		// person's project, 403) leave her none, said in Unreached, and her calendar still answers
 		ls, err := g.TaskLists()
-		if err != nil {
-			return "", err
-		}
 		b := []byte(`{"Lists":[`)
 		for k, l := range ls {
 			if k > 0 {
@@ -480,7 +479,12 @@ func (g *G) tool(name string, arg, raw func(string) string, num func(string, int
 		}
 		b = append(b, `],"Calendars":[`...)
 		b = append(b, obj("ID", or(g.Calendar, "primary"), "Name", "Google Calendar")...)
-		return string(append(b, "]}"...)), nil
+		b = append(b, ']')
+		if err != nil {
+			b = append(b, `,"Unreached":`...)
+			b = append(b, strs([]string{"task lists: " + err.Error()})...)
+		}
+		return string(append(b, '}')), nil
 	case "nina_agenda_items":
 		ts, err := g.Tasks(arg("id"))
 		if err != nil {
