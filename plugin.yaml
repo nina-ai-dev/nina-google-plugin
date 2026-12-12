@@ -3,6 +3,7 @@
 # person's own project in Google's personal mode. Parts not yet here say where they live.
 name: google-services
 kind: full
+category: services/google
 version: 0.13.0
 line: "Google: one search across your Gmail, Drive, Calendar and Chat; her Calendar, Tasks and Gmail (through Google's MCP servers), YouTube on her screen, photos into her albums"
 domains: [agenda]               # domains/<pkg>; images in domains/images.golden
