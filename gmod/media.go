@@ -71,7 +71,9 @@ type Session struct {
 	Expires time.Time
 }
 
-// api: a call of one of Google's REST APIs with the person's token; its answer.
+// api: a call of one of Google's REST APIs with the person's token (Photos and its picker); its answer. Like her MCP
+// calls (call), it counts on the person's own project when Nina knows one (x-goog-user-project: her setup turns the
+// Photos Library and Picker APIs on there), sent again without it while that project refuses to carry it.
 func (g *G) api(method, u string, body []byte) (doc, error) {
 	tok, err := g.token()
 	if err != nil {
@@ -81,7 +83,17 @@ func (g *G) api(method, u string, body []byte) (doc, error) {
 	if body != nil {
 		head = append(head, "Content-Type: application/json")
 	}
+	project := g.project()
+	if project != "" {
+		head = append(head, "x-goog-user-project: "+project)
+	}
 	status, b, err := g.get(head, body)
+	if err == nil && project != "" && quotaRefused(status, b) {
+		g.H.Log("google " + method + " " + strings.SplitN(u, "?", 2)[0] + ": project " + project +
+			" cannot carry the call's quota yet: sent again without x-goog-user-project")
+		head = head[:len(head)-1]
+		status, b, err = g.get(head, body)
+	}
 	if err == nil && status == 401 { // the token refused: a new one from her, once
 		if tok, err = g.renew(); err != nil {
 			return doc{}, err
@@ -188,10 +200,21 @@ func (g *G) CopyPicked(id, title string) (int, error) {
 			if name == "" {
 				name = p.id + ".jpg"
 			}
-			from := "GET " + p.url + "=d\nAuthorization: Bearer " + tok + "\n\n"
-			to := "POST " + g.PhotosURL + "/uploads\nAuthorization: Bearer " + tok + "\nContent-Type: application/octet-stream\n" +
-				"X-Goog-Upload-Protocol: raw\nX-Goog-Upload-File-Name: " + name + "\n\n"
-			status, m, err := g.H.Relay([]byte(from), []byte(to), ansBuf[:])
+			from := "GET " + p.url + "=d\nAuthorization: Bearer " + tok + "\n\n" // Google's content host: no quota to name
+			to := func(project string) []byte {
+				h := "POST " + g.PhotosURL + "/uploads\nAuthorization: Bearer " + tok + "\nContent-Type: application/octet-stream\n" +
+					"X-Goog-Upload-Protocol: raw\nX-Goog-Upload-File-Name: " + name + "\n"
+				if project != "" {
+					h += "x-goog-user-project: " + project + "\n"
+				}
+				return []byte(h + "\n")
+			}
+			project := g.project()
+			status, m, err := g.H.Relay([]byte(from), to(project), ansBuf[:])
+			if err == nil && project != "" && quotaRefused(status, ansBuf[:m]) {
+				g.H.Log("google the photo's upload: project " + project + " cannot carry the call's quota yet: sent again without x-goog-user-project")
+				status, m, err = g.H.Relay([]byte(from), to(""), ansBuf[:])
+			}
 			if err != nil {
 				return n, errors.New("google: the picked photo " + name + ": " + err.Error())
 			}

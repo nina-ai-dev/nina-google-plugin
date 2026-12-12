@@ -67,6 +67,13 @@ func userProjectRefused(err error) bool {
 	return strings.Contains(m, "403") && (strings.Contains(m, "serviceusage") || strings.Contains(m, "USER_PROJECT_DENIED"))
 }
 
+// quotaRefused: a REST answer refusing the call's x-goog-user-project, not the call (403 serviceusage /
+// USER_PROJECT_DENIED: google/projects.go UserProjectRefused).
+func quotaRefused(status int, b []byte) bool {
+	s := string(b)
+	return status == 403 && (strings.Contains(s, "serviceusage") || strings.Contains(s, "USER_PROJECT_DENIED"))
+}
+
 // reasonOf: the refusal's reason in her log (Google's reason word when it is there).
 func reasonOf(err error) string {
 	m := err.Error()

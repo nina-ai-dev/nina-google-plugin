@@ -177,7 +177,15 @@ func google(t *testing.T) (*httptest.Server, *[]string) {
 	var seen []string
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
-		seen = append(seen, r.Method+" "+r.URL.Path+"?"+r.URL.RawQuery+" "+r.Header.Get("Authorization")+" "+string(b))
+		line := r.Method + " " + r.URL.Path + "?" + r.URL.RawQuery + " " + r.Header.Get("Authorization") + " " + string(b)
+		if p := r.Header.Get("x-goog-user-project"); p != "" {
+			line += " project=" + p
+		}
+		seen = append(seen, line)
+		if r.Header.Get("x-goog-user-project") == "p-new" { // a project just made: it cannot carry the quota yet
+			http.Error(w, `{"error":{"code":403,"message":"Caller does not have required permission to use project p-new. Grant the caller the roles/serviceusage.serviceUsageConsumer role","status":"PERMISSION_DENIED"}}`, 403)
+			return
+		}
 		if r.Header.Get("Authorization") == "Bearer stale" { // a token Google no longer takes
 			http.Error(w, `{"error":{"message":"Request had invalid authentication credentials."}}`, 401)
 			return
@@ -413,7 +421,7 @@ func TestARefusedTokenIsRenewedByNina(t *testing.T) {
 	if got, err := g.Tool("nina_photos_new", []byte(`{}`)); err != nil || !strings.Contains(got, "ps1") {
 		t.Fatalf("a picking with a stale token: %q %v", got, err)
 	}
-	if strings.Join(f.specs, ",") != "google,google renew" {
+	if strings.Join(f.specs, ",") != "google,google project,google renew" {
 		t.Errorf("asked Nina: %v", f.specs)
 	}
 	if all := strings.Join(*seen, "\n"); strings.Count(all, "POST /picker/sessions") != 2 || !strings.Contains(all, "Bearer at1") {
@@ -721,5 +729,42 @@ func TestHerMCPCallsCountOnThePersonsOwnProject(t *testing.T) {
 		if err := events(); err != nil || len(f.userProject) != 1 || last() != "" {
 			t.Fatalf("%s: her call named %q, %v", c.name, f.userProject, err)
 		}
+	}
+}
+
+// Her Photos calls (the Library and the Picker: REST) count on the person's project too, where her setup turns their
+// APIs on; the picked photo's download from Google's content host names none, nor does YouTube (its own key's
+// project). A project just made that refuses it yet: again without it, said. CONTROL: none known, none named.
+func TestHerPhotosCallsCountOnThePersonsOwnProject(t *testing.T) {
+	g, f, seen := setup(t)
+	f.project = "p-tasks"
+	for _, c := range []struct{ name, args string }{{"nina_photos_new", `{}`}, {"nina_photos_copy", `{"id":"ps1","album":"Nina"}`},
+		{"nina_photos_album", `{"album":""}`}, {"nina_videos_search", `{"words":"cats","n":3}`}} {
+		if _, err := g.Tool(c.name, []byte(c.args)); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+	}
+	for _, l := range *seen {
+		path := strings.SplitN(strings.SplitN(l, " ", 3)[1], "?", 2)[0]
+		named := strings.HasSuffix(l, " project=p-tasks")
+		switch {
+		case strings.HasPrefix(path, "/photos/"), strings.HasPrefix(path, "/picker/"):
+			if !named {
+				t.Errorf("a Photos call named no project: %s", l)
+			}
+		case named:
+			t.Errorf("a call named the person's project where it does not count (%s): %s", path, l)
+		}
+	}
+	f.project, *seen, f.logs = "p-new", nil, nil
+	if got, err := g.Tool("nina_photos_album", []byte(`{"album":""}`)); err != nil || !strings.Contains(got, "Gallery") {
+		t.Fatalf("a project just made: %q %v", got, err)
+	}
+	if len(f.logs) == 0 || !strings.Contains(f.logs[0], "project p-new cannot carry the call's quota yet") {
+		t.Fatalf("sent again without the project, unsaid: %q", f.logs)
+	}
+	f.project, *seen = "", nil
+	if _, err := g.Tool("nina_photos_album", []byte(`{"album":""}`)); err != nil || strings.Contains(strings.Join(*seen, "\n"), "project=") {
+		t.Fatalf("CONTROL none known: %v\n%s", err, strings.Join(*seen, "\n"))
 	}
 }
