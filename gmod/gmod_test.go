@@ -562,6 +562,50 @@ func TestSheTakesOnlyHerOwnEventOffTheCalendar(t *testing.T) {
 	}
 }
 
+// TestHerAgendaTakesOnlyHerOwnEventOff: her agenda's remove_cal (nina_agenda_unevent, nina-live's agenda host) is the
+// task tool's one rule: the one event with the words, hers and with nobody invited, deleted on the calendar named,
+// mailing no one; else left and said why, for her rules to say. CONTROLS: the person's own, one with guests, several,
+// none and no words delete nothing.
+func TestHerAgendaTakesOnlyHerOwnEventOff(t *testing.T) {
+	g, f, _ := setup(t)
+	f.tools[CalendarURL+" list_events"] = func(map[string]any) (any, error) {
+		return map[string]any{"events": []any{
+			map[string]any{"id": "e1", "summary": "Dentist", "start": map[string]any{"dateTime": "2026-12-07T08:00:00Z"}},
+			map[string]any{"id": "e3", "summary": "Water the plants", "description": "(set by Nina)", "start": map[string]any{"dateTime": "2026-12-08T07:00:00Z"}},
+			map[string]any{"id": "e4", "summary": "Water the garden", "description": "(set by Nina)", "start": map[string]any{"dateTime": "2026-12-09T07:00:00Z"}},
+			map[string]any{"id": "e5", "summary": "Team lunch", "description": "(set by Nina)", "start": map[string]any{"dateTime": "2026-12-10T10:00:00Z"},
+				"attendees": []any{map[string]any{"email": "ana@example.org"}}}}}, nil
+	}
+	f.tools[CalendarURL+" delete_event"] = func(map[string]any) (any, error) { return map[string]any{}, nil }
+	for _, c := range []struct{ args, want string }{
+		{`{"id":"primary","words":"plants","note":"(set by Nina)"}`, `{"event":"Water the plants (2026-12-08 09:00)"}`},
+		{`{"id":"primary","words":"water","day":"2026-12-09"}`, `{"event":"Water the garden (2026-12-09 09:00)"}`},
+		{`{"id":"primary","words":"dentist"}`, `{"left":"theirs","event":"Dentist (2026-12-07 10:00)"}`},
+		{`{"id":"primary","words":"lunch"}`, `{"left":"shared","event":"Team lunch (2026-12-10 12:00)"}`},
+		{`{"id":"primary","words":"water"}`, `{"left":"unclear","event":"Water the plants (2026-12-08 09:00); Water the garden (2026-12-09 09:00)"}`},
+		{`{"id":"primary","words":"yoga"}`, `{"left":"unclear"}`},
+		{`{"id":"primary"}`, "error: nina_agenda_unevent: words: words of the event's title"},
+	} {
+		got, err := g.Tool("nina_agenda_unevent", []byte(c.args))
+		if err != nil {
+			got = "error: " + err.Error()
+		}
+		if got != c.want {
+			t.Errorf("nina_agenda_unevent %s:\n got %q\nwant %q", c.args, got, c.want)
+		}
+	}
+	var deleted []string
+	for _, c := range f.calls {
+		if strings.HasPrefix(c, "delete_event ") {
+			deleted = append(deleted, c)
+		}
+	}
+	if len(deleted) != 2 || !strings.HasPrefix(deleted[0], `delete_event {"eventId":"e3","notificationLevel":"NONE"}`) ||
+		!strings.HasPrefix(deleted[1], `delete_event {"eventId":"e4","notificationLevel":"NONE"}`) {
+		t.Errorf("deleted %q: only her own two, no one mailed (CONTROLS delete nothing)", deleted)
+	}
+}
+
 // One day ahead is the rest of today and all of tomorrow: asked at nine in the morning what is on tomorrow, an
 // event at ten tomorrow is within it (the window was 24 hours from now, and a task answered "nothing tomorrow").
 // CONTROL: nothing in it is said with the day it ends on, not as "the next 1 days".

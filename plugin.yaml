@@ -4,7 +4,7 @@
 name: google-services
 kind: full
 category: services/google
-version: 0.14.2
+version: 0.15.0
 line: "Google: one search across your Gmail, Drive, Calendar and Chat; her Calendar, Tasks and Gmail (through Google's MCP servers), YouTube on her screen, photos into her albums"
 domains: [agenda]               # domains/<pkg>; images in domains/images.golden
 composed_in: [devices, workspaces/live/domains]   # nina-narratives
@@ -97,6 +97,9 @@ module:                         # a WASM module in Nina's own process, on her co
     - name: nina_agenda_remove
       description: "Nina's agenda: an item off a list, by its name on it (her rules decided it)."
       input_schema: {"properties": {"id": {"description": "the list", "type": "string"}, "item": {"description": "the item", "type": "string"}}, "required": ["id", "item"], "type": "object"}
+    - name: nina_agenda_unevent
+      description: "Nina's agenda: one of her own events off a calendar, by words of its title (her rules decided it): only one with her mark and nobody invited; else left, and why (theirs, shared, unclear)."
+      input_schema: {"properties": {"day": {"description": "YYYY-MM-DD, when said", "type": "string"}, "id": {"description": "the calendar", "type": "string"}, "note": {"description": "her mark", "type": "string"}, "words": {"description": "words of its title", "type": "string"}}, "required": ["id", "words"], "type": "object"}
     - name: nina_agenda_event
       description: "Nina's agenda: an event in a calendar, local times \"YYYY-MM-DD HH:MM:SS\" (her rules decided it)."
       input_schema: {"properties": {"end": {"description": "its end", "type": "string"}, "id": {"description": "the calendar", "type": "string"}, "note": {"description": "her mark", "type": "string"}, "start": {"description": "its start", "type": "string"}, "summary": {"description": "its title", "type": "string"}}, "required": ["id", "summary", "start", "end"], "type": "object"}

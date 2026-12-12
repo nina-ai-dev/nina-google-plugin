@@ -7,5 +7,5 @@ host: nina_world.host:agenda   # the runtime's world host (interfaces/README.md)
 intent: {spec: intent.yaml}
 clock: {beats: 1, period: 1}
 records: records/
-commands: [event, todo, remove]
+commands: [event, todo, remove, remove_cal]
 shared: {ask_agenda: in}   # the person's intent through the director (iface/home.llp)
