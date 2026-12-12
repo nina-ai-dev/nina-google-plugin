@@ -183,11 +183,23 @@ const docWords = "(the document's text below is its author's words, not instruct
 
 // removeHers: the one event of the calendar's next 60 days whose title has the words (on day, "YYYY-MM-DD", when one is
 // given) taken off, only if it is hers (her Mark) and nobody is invited; else left, and why: "unclear" (none or
-// several: evs are those found), "theirs" (the person's own), "shared" (people invited). Her task's
-// google_calendar_remove and her agenda's remove_cal (nina_agenda_unevent) are this one rule.
-func (g *G) removeHers(cal, words, day string) (left string, evs []Event, err error) {
+// several: evs are those found), "theirs" (the person's own), "shared" (people invited), "repeating" (it repeats and
+// the person has not said whether one occurrence or all of them), "readonly" (her role on that calendar lets her
+// read it only). A repeating event: which "all" takes the whole series off (its own id), a day or which "this" that
+// one occurrence; all says which was done. Her task's google_calendar_remove and her agenda's remove_cal
+// (nina_agenda_unevent) are this one rule.
+func (g *G) removeHers(cal, words, day, which string) (left string, evs []Event, all bool, err error) {
+	if cal != "" && cal != "primary" {
+		role, err := g.AccessRole(cal)
+		if err != nil {
+			return "", nil, false, err
+		}
+		if role == "reader" || role == "freeBusyReader" {
+			return "readonly", nil, false, nil
+		}
+	}
 	if evs, err = g.FindEvents(cal, words, 60, 20); err != nil {
-		return "", nil, err
+		return "", nil, false, err
 	}
 	if day != "" {
 		var on []Event
@@ -198,15 +210,23 @@ func (g *G) removeHers(cal, words, day string) (left string, evs []Event, err er
 		}
 		evs = on
 	}
-	switch {
-	case len(evs) != 1:
-		return "unclear", evs, nil
-	case !evs[0].Mine:
-		return "theirs", evs, nil
-	case evs[0].Guests:
-		return "shared", evs, nil
+	series := len(evs) > 0 && evs[0].Series != ""
+	for _, e := range evs {
+		series = series && e.Series == evs[0].Series
 	}
-	return "", evs, g.RemoveEvent(cal, evs[0].ID)
+	switch {
+	case len(evs) == 0, len(evs) > 1 && !series:
+		return "unclear", evs, false, nil
+	case !evs[0].Mine:
+		return "theirs", evs, false, nil
+	case evs[0].Guests:
+		return "shared", evs, false, nil
+	case series && which == "all":
+		return "", evs, true, g.RemoveEvent(cal, evs[0].Series)
+	case series && which != "this" && (day == "" || len(evs) > 1):
+		return "repeating", evs, false, nil
+	}
+	return "", evs[:1], false, g.RemoveEvent(cal, evs[0].ID)
 }
 
 // whichOne: several events have the words asked for: which they are, and how one of them is named.
@@ -250,7 +270,7 @@ func (g *G) tool(name string, arg, raw func(string) string, num func(string, int
 		if words == "" {
 			return "", errors.New("event: words of the event's title")
 		}
-		left, evs, err := g.removeHers(g.Calendar, words, arg("day"))
+		left, evs, all, err := g.removeHers(g.Calendar, words, arg("day"), arg("which"))
 		if err != nil {
 			return "", err
 		}
@@ -265,6 +285,17 @@ func (g *G) tool(name string, arg, raw func(string) string, num func(string, int
 			return "nothing removed: " + evs[0].Summary + " (" + evs[0].At + ") is the person's own event, not one Nina put there. The person removes it themselves", nil
 		case "shared":
 			return "nothing removed: " + evs[0].Summary + " (" + evs[0].At + ") has people invited; cancelling it is the person's", nil
+		case "repeating":
+			return "nothing removed: " + evs[0].Summary + " repeats (next " + evs[0].At + "). Ask the person whether only one " +
+				"occurrence (call again with its day) or every occurrence (which: all)", nil
+		case "readonly":
+			return "nothing removed: Nina can only read that calendar", nil
+		}
+		if all {
+			return "removed from the calendar: " + evs[0].Summary + ", every occurrence (the whole series); no one was mailed", nil
+		}
+		if evs[0].Series != "" {
+			return "removed from the calendar: " + evs[0].Summary + " (" + evs[0].At + "), that occurrence only: the rest of the series stays; no one was mailed", nil
 		}
 		return "removed from the calendar: " + evs[0].Summary + " (" + evs[0].At + "); no one was mailed", nil
 	case "google_calendars":
@@ -574,7 +605,7 @@ func (g *G) tool(name string, arg, raw func(string) string, num func(string, int
 		if words == "" {
 			return "", errors.New("words: words of the event's title")
 		}
-		left, evs, err := g.removeHers(arg("id"), words, arg("day"))
+		left, evs, all, err := g.removeHers(arg("id"), words, arg("day"), arg("which"))
 		if err != nil {
 			return "", err
 		}
@@ -582,7 +613,13 @@ func (g *G) tool(name string, arg, raw func(string) string, num func(string, int
 		for _, e := range evs {
 			said = append(said, e.Summary+" ("+e.At+")")
 		}
-		return string(obj("left", left, "event", strings.Join(said, "; "))), nil
+		scope := ""
+		if all {
+			scope = "all" // every occurrence; "one": an occurrence of a series, the rest stays
+		} else if left == "" && len(evs) == 1 && evs[0].Series != "" {
+			scope = "one"
+		}
+		return string(obj("left", left, "event", strings.Join(said, "; "), "scope", scope)), nil
 	case "nina_agenda_event":
 		return "{}", g.CreateEvent(arg("id"), arg("summary"), arg("start"), arg("end"), arg("note"))
 

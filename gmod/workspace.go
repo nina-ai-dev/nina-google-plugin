@@ -485,40 +485,79 @@ func (g *G) ReadDoc(id string) (title, text, url string, err error) {
 const Mark = "(set by Nina)"
 
 // Event is one of a calendar's events as she finds it to change it. Mine: she put it there (it carries her Mark);
-// Guests: people are invited to it.
+// Guests: people are invited to it (the person themselves and rooms aside); Series: the repeating event it is an
+// occurrence of (Google's recurringEventId), "" when it does not repeat.
 type Event struct {
-	ID, Summary, At string
-	Mine, Guests    bool
+	ID, Summary, At, Series string
+	Mine, Guests            bool
 }
 
-// FindEvents: a calendar's events from now within days whose title has the words (case aside), the first n.
+// eventPages: at most this many pages of a calendar's events are read when one is looked for (250 each).
+const eventPages = 8
+
+// FindEvents: a calendar's events from now within days whose title has the words (case aside), the first n; every
+// page Google gives (nextPageToken), so a busy calendar does not hide one.
 func (g *G) FindEvents(id, words string, days, n int) ([]Event, error) {
 	now, zone := g.clock()
 	cal := ""
 	if id != "" && id != "primary" {
 		cal = id
 	}
-	r, err := g.call(g.CalendarURL, "list_events", obj("startTime", now.Format(local), "endTime", now.Add(time.Duration(days)*24*time.Hour).Format(local),
-		"orderBy", "startTime", "pageSize=", "250", "timeZone", zone, "calendarId", cal))
-	if err != nil {
-		return nil, err
-	}
 	w := strings.ToLower(strings.TrimSpace(words))
 	var out []Event
-	for k := 0; k < r.n("events") && len(out) < n; k++ {
-		e := i("events", k)
-		s := r.s(e + ".summary")
-		if !strings.Contains(strings.ToLower(s), w) {
-			continue
+	token := ""
+	for page := 0; page < eventPages && len(out) < n; page++ {
+		r, err := g.call(g.CalendarURL, "list_events", obj("startTime", now.Format(local), "endTime", now.Add(time.Duration(days)*24*time.Hour).Format(local),
+			"orderBy", "startTime", "pageSize=", "250", "timeZone", zone, "calendarId", cal, "pageToken", token))
+		if err != nil {
+			return nil, err
 		}
-		at := r.s(e + ".start.date")
-		if t, err := time.Parse(time.RFC3339, r.s(e+".start.dateTime")); err == nil {
-			at = t.In(now.Location()).Format("2006-01-02 15:04")
+		for k := 0; k < r.n("events") && len(out) < n; k++ {
+			e := i("events", k)
+			s := r.s(e + ".summary")
+			if !strings.Contains(strings.ToLower(s), w) {
+				continue
+			}
+			at := r.s(e + ".start.date")
+			if t, err := time.Parse(time.RFC3339, r.s(e+".start.dateTime")); err == nil {
+				at = t.In(now.Location()).Format("2006-01-02 15:04")
+			}
+			out = append(out, Event{ID: r.s(e + ".id"), Summary: s, At: at, Series: r.s(e + ".recurringEventId"),
+				Mine: strings.Contains(r.s(e+".description"), Mark), Guests: guests(r, e)})
 		}
-		out = append(out, Event{ID: r.s(e + ".id"), Summary: s, At: at,
-			Mine: strings.Contains(r.s(e+".description"), Mark), Guests: r.n(e+".attendees") > 0})
+		if token = r.s("nextPageToken"); token == "" {
+			break
+		}
 	}
 	return out, nil
+}
+
+// guests: whether people are invited to the event at e: an attendee who is neither the calendar's own person (self:
+// Google often lists the owner among them) nor a room or resource.
+func guests(r doc, e string) bool {
+	for k := 0; k < r.n(e+".attendees"); k++ {
+		a := i(e+".attendees", k)
+		if r.s(a+".self") != "true" && r.s(a+".resource") != "true" {
+			return true
+		}
+	}
+	return false
+}
+
+// AccessRole: her role on a calendar as list_calendars gives it (owner, writer, reader, freeBusyReader); "" when it is
+// not among hers.
+func (g *G) AccessRole(cal string) (string, error) {
+	r, err := g.call(g.CalendarURL, "list_calendars", obj("pageSize=", "250"))
+	if err != nil {
+		return "", err
+	}
+	for k := 0; k < r.n("calendars"); k++ {
+		c := i("calendars", k)
+		if r.s(c+".id") == cal {
+			return or(r.s(c+".accessRole"), r.s(c+".access_role")), nil
+		}
+	}
+	return "", nil
 }
 
 // Invite: people added to an event by their addresses, Google sending each its invitation (notificationLevel ALL:
@@ -537,13 +576,28 @@ func (g *G) Invite(cal, event string, emails []string) error {
 }
 
 // RemoveEvent: an event off a calendar (Google's delete_event), no one mailed about it (notificationLevel NONE: its
-// default is ALL). Which event may go is the caller's to decide: the tool takes only one of hers.
+// default is ALL). Which event may go is the caller's to decide: the tool takes only one of hers. Done only when
+// Google says so: its answer is the event, cancelled (the receipt); or 410, deleted already, which is the outcome
+// wanted. A 404 is said as what it is: the event gone, or a calendar out of her reach.
 func (g *G) RemoveEvent(cal, event string) error {
 	if cal == "primary" {
 		cal = ""
 	}
-	_, err := g.call(g.CalendarURL, "delete_event", obj("eventId", event, "calendarId", cal, "notificationLevel", "NONE"))
-	return err
+	r, err := g.call(g.CalendarURL, "delete_event", obj("eventId", event, "calendarId", cal, "notificationLevel", "NONE"))
+	if err != nil {
+		m := strings.ToLower(err.Error())
+		switch {
+		case strings.Contains(m, "410") || strings.Contains(m, "has been deleted") || strings.Contains(m, "already deleted"):
+			return nil
+		case strings.Contains(m, "404") || strings.Contains(m, "not found"):
+			return errors.New("Google found no such event: it is gone already, or the calendar is out of her reach")
+		}
+		return err
+	}
+	if s := r.s("status"); s != "cancelled" {
+		return errors.New("Google did not say the event was cancelled (its status: " + strconv.Quote(s) + ")")
+	}
+	return nil
 }
 
 // WriteDoc: a new Google Doc in the person's Drive with the title and text (plain text, made a Doc by Drive); its id

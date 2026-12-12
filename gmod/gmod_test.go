@@ -547,7 +547,9 @@ func TestSheTakesOnlyHerOwnEventOffTheCalendar(t *testing.T) {
 			map[string]any{"id": "e5", "summary": "Team lunch", "description": "(set by Nina)", "start": map[string]any{"dateTime": "2026-12-10T10:00:00Z"},
 				"attendees": []any{map[string]any{"email": "ana@example.org"}}}}}, nil
 	}
-	f.tools[CalendarURL+" delete_event"] = func(map[string]any) (any, error) { return map[string]any{}, nil }
+	f.tools[CalendarURL+" delete_event"] = func(a map[string]any) (any, error) { // Google's answer: the event, cancelled
+		return map[string]any{"id": a["eventId"], "status": "cancelled"}, nil
+	}
 	for _, c := range []struct{ args, want string }{
 		{`{"event":"plants"}`, "removed from the calendar: Water the plants (2026-12-08 09:00); no one was mailed"},
 		{`{"event":"water","day":"2026-12-09"}`, "removed from the calendar: Water the garden (2026-12-09 09:00)"},
@@ -603,7 +605,9 @@ func TestHerAgendaTakesOnlyHerOwnEventOff(t *testing.T) {
 			map[string]any{"id": "e5", "summary": "Team lunch", "description": "(set by Nina)", "start": map[string]any{"dateTime": "2026-12-10T10:00:00Z"},
 				"attendees": []any{map[string]any{"email": "ana@example.org"}}}}}, nil
 	}
-	f.tools[CalendarURL+" delete_event"] = func(map[string]any) (any, error) { return map[string]any{}, nil }
+	f.tools[CalendarURL+" delete_event"] = func(a map[string]any) (any, error) { // Google's answer: the event, cancelled
+		return map[string]any{"id": a["eventId"], "status": "cancelled"}, nil
+	}
 	for _, c := range []struct{ args, want string }{
 		{`{"id":"primary","words":"plants","note":"(set by Nina)"}`, `{"event":"Water the plants (2026-12-08 09:00)"}`},
 		{`{"id":"primary","words":"water","day":"2026-12-09"}`, `{"event":"Water the garden (2026-12-09 09:00)"}`},
@@ -766,5 +770,99 @@ func TestHerPhotosCallsCountOnThePersonsOwnProject(t *testing.T) {
 	f.project, *seen = "", nil
 	if _, err := g.Tool("nina_photos_album", []byte(`{"album":""}`)); err != nil || strings.Contains(strings.Join(*seen, "\n"), "project=") {
 		t.Fatalf("CONTROL none known: %v\n%s", err, strings.Join(*seen, "\n"))
+	}
+}
+
+// Taking one of her events off, as Google's Calendar MCP answers (nina-controller's reading of it, 2026-12-13):
+// a repeating event is asked about (one occurrence, by its day, or the whole series by its own id), and said which;
+// the person listed among an event's attendees, or a room, is no guest; an event deleted already (410) is the outcome
+// wanted and a 404 is said as gone or out of reach; a calendar she may only read is not touched; every page of events
+// is read; done is only what Google answers as cancelled. CONTROLS in each: what must not be deleted is not.
+func TestRemovingHerEventAsGoogleAnswersIt(t *testing.T) {
+	g, f, _ := setup(t)
+	mark := "(set by Nina)"
+	ev := func(id, summary, at string, more ...any) map[string]any {
+		e := map[string]any{"id": id, "summary": summary, "description": mark, "start": map[string]any{"dateTime": at}}
+		for k := 0; k+1 < len(more); k += 2 {
+			e[more[k].(string)] = more[k+1]
+		}
+		return e
+	}
+	pages := map[string]map[string]any{
+		"": {"events": []any{
+			ev("y1_20261208", "Yoga", "2026-12-08T07:00:00Z", "recurringEventId", "y1"),
+			ev("y1_20261215", "Yoga", "2026-12-15T07:00:00Z", "recurringEventId", "y1"),
+			ev("r1", "Read with Ana", "2026-12-09T07:00:00Z", "attendees", []any{map[string]any{"email": "me@example.org", "self": true},
+				map[string]any{"email": "room-2@resource.example.org", "resource": true}}),
+			ev("c1", "Call Bo", "2026-12-09T09:00:00Z", "attendees", []any{map[string]any{"email": "me@example.org", "self": true},
+				map[string]any{"email": "bo@example.org"}}),
+			ev("g1", "Gone already", "2026-12-10T09:00:00Z"),
+			ev("n1", "Never there", "2026-12-10T10:00:00Z"),
+			ev("s1", "Silent answer", "2026-12-10T11:00:00Z"),
+		}, "nextPageToken": "p2"},
+		"p2": {"events": []any{ev("late", "Pay the rent", "2027-01-20T09:00:00Z")}},
+	}
+	f.tools[CalendarURL+" list_events"] = func(a map[string]any) (any, error) {
+		tok, _ := a["pageToken"].(string)
+		return pages[tok], nil
+	}
+	f.tools[CalendarURL+" list_calendars"] = func(map[string]any) (any, error) {
+		return map[string]any{"calendars": []any{map[string]any{"id": "team@group.calendar.google.com", "summary": "Team", "accessRole": "reader"},
+			map[string]any{"id": "mine@group.calendar.google.com", "summary": "Mine", "accessRole": "owner"}}}, nil
+	}
+	f.tools[CalendarURL+" delete_event"] = func(a map[string]any) (any, error) {
+		switch a["eventId"] {
+		case "g1":
+			return nil, errors.New(`410 {"error":{"code":410,"message":"Resource has been deleted","errors":[{"reason":"deleted"}]}}`)
+		case "n1":
+			return nil, errors.New(`404 {"error":{"code":404,"message":"Not Found","errors":[{"reason":"notFound"}]}}`)
+		case "s1":
+			return map[string]any{"id": "s1"}, nil // no status: not a receipt
+		}
+		return map[string]any{"id": a["eventId"], "status": "cancelled"}, nil
+	}
+	for _, c := range []struct{ args, want string }{
+		{`{"event":"yoga"}`, "nothing removed: Yoga repeats (next 2026-12-08 09:00). Ask the person whether only one occurrence (call again with its day) or every occurrence (which: all)"},
+		{`{"event":"yoga","day":"2026-12-15"}`, "removed from the calendar: Yoga (2026-12-15 09:00), that occurrence only: the rest of the series stays"},
+		{`{"event":"yoga","which":"all"}`, "removed from the calendar: Yoga, every occurrence (the whole series)"},
+		{`{"event":"read with ana"}`, "removed from the calendar: Read with Ana (2026-12-09 09:00); no one was mailed"},
+		{`{"event":"call bo"}`, "nothing removed: Call Bo (2026-12-09 11:00) has people invited"},
+		{`{"event":"gone already"}`, "removed from the calendar: Gone already"},
+		{`{"event":"never there"}`, "error: google_calendar_remove: Google found no such event: it is gone already, or the calendar is out of her reach"},
+		{`{"event":"silent answer"}`, `error: google_calendar_remove: Google did not say the event was cancelled (its status: "")`},
+		{`{"event":"rent"}`, "removed from the calendar: Pay the rent (2027-01-20 11:00)"},
+	} {
+		got, err := g.Tool("google_calendar_remove", []byte(c.args))
+		if err != nil {
+			got = "error: " + err.Error()
+		}
+		if !strings.HasPrefix(got, c.want) {
+			t.Errorf("google_calendar_remove %s:\n got %q\nwant %q", c.args, got, c.want)
+		}
+	}
+	for _, c := range []struct{ args, want string }{
+		{`{"id":"team@group.calendar.google.com","words":"standup"}`, `{"left":"readonly"}`},
+		{`{"id":"primary","words":"yoga"}`, `{"left":"repeating","event":"Yoga (2026-12-08 09:00); Yoga (2026-12-15 09:00)"}`},
+		{`{"id":"primary","words":"yoga","day":"2026-12-08"}`, `{"event":"Yoga (2026-12-08 09:00)","scope":"one"}`},
+		{`{"id":"mine@group.calendar.google.com","words":"yoga","which":"all"}`, `{"event":"Yoga (2026-12-08 09:00); Yoga (2026-12-15 09:00)","scope":"all"}`},
+	} {
+		got, err := g.Tool("nina_agenda_unevent", []byte(c.args))
+		if err != nil {
+			got = "error: " + err.Error()
+		}
+		if got != c.want {
+			t.Errorf("nina_agenda_unevent %s:\n got %q\nwant %q", c.args, got, c.want)
+		}
+	}
+	var deleted []string
+	for _, c := range f.calls {
+		if strings.HasPrefix(c, "delete_event ") {
+			id := strings.SplitN(strings.SplitN(c, `"eventId":"`, 2)[1], `"`, 2)[0]
+			deleted = append(deleted, id)
+		}
+	}
+	want := "y1_20261215 y1 r1 g1 n1 s1 late y1_20261208 y1"
+	if strings.Join(deleted, " ") != want {
+		t.Errorf("deleted %q\nwant    %q (CONTROLS: the ask about a series, the event with a guest and the read-only calendar delete nothing)", strings.Join(deleted, " "), want)
 	}
 }

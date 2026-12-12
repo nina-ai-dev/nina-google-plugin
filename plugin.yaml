@@ -4,7 +4,7 @@
 name: google-services
 kind: full
 category: services/google
-version: 0.15.3
+version: 0.15.4
 line: "Google: one search across your Gmail, Drive, Calendar and Chat; her Calendar, Tasks and Gmail (through Google's MCP servers), YouTube on her screen, photos into her albums"
 domains: [agenda]               # domains/<pkg>; images in domains/images.golden
 composed_in: [devices, workspaces/live/domains]   # nina-narratives
@@ -29,8 +29,8 @@ module:                         # a WASM module in Nina's own process, on her co
       description: "Put an event in the person's Google Calendar. start and end in local time, \"YYYY-MM-DD HH:MM\"."
       input_schema: {"properties": {"calendar": {"description": "a calendar id (default the person's own)", "type": "string"}, "end": {"description": "YYYY-MM-DD HH:MM", "type": "string"}, "note": {"description": "its description (optional)", "type": "string"}, "start": {"description": "YYYY-MM-DD HH:MM", "type": "string"}, "summary": {"description": "the event's title", "type": "string"}}, "required": ["summary", "start", "end"], "type": "object"}
     - name: google_calendar_remove
-      description: "Take an event off the person's Google Calendar (only when the person asked). Only an event Nina put there herself (it carries her mark): an event of the person's own, or one with people invited, is never removed, and that is said. The event is found by words of its title in the next 60 days (and its day when several have them). No one is mailed."
-      input_schema: {"properties": {"day": {"description": "its day, YYYY-MM-DD (when several events have the words)", "type": "string"}, "event": {"description": "words of the event's title", "type": "string"}}, "required": ["event"], "type": "object"}
+      description: "Take an event off the person's Google Calendar (only when the person asked). Only an event Nina put there herself (it carries her mark): an event of the person's own, or one with people invited, is never removed, and that is said. The event is found by words of its title in the next 60 days (and its day when several have them). A repeating event: one occurrence (its day) or all of them (which: all), as the person said; when they have not, that is asked. No one is mailed."
+      input_schema: {"properties": {"day": {"description": "its day, YYYY-MM-DD (when several events have the words, or one occurrence of a repeating event)", "type": "string"}, "event": {"description": "words of the event's title", "type": "string"}, "which": {"description": "a repeating event: this (one occurrence) or all (every occurrence), only as the person said", "type": "string"}}, "required": ["event"], "type": "object"}
     - name: google_calendars
       description: "The person's Google calendars (their own, shared and subscribed ones), by title with each one's id (for google_calendar_events)."
       input_schema: {"properties": {}, "required": [], "type": "object"}
