@@ -4,10 +4,15 @@
 # version of the plugin in it. No LLM, no Nina: it costs nothing.
 name: certify
 
+# Only when its domain logic changes (the user, 2026-12-12: "if there were no changes in domain logic, certify makes
+# no sense"): its packages (domains/, which nina-narratives links and certify.sh reads) and this workflow. A change to
+# the catalog itself is certified by nina-narratives' own run, which checks this plugin's main out beside it.
 on:
   push:
     branches: [main, 'ci-*']   # ci-*: the workflow's own work, tried before main
+    paths: ['domains/**', '.github/workflows/certify.yml']
   pull_request:
+    paths: ['domains/**', '.github/workflows/certify.yml']
   workflow_dispatch:
 
 permissions:
