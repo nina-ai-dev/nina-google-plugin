@@ -195,10 +195,53 @@ func (g *G) tool(name string, arg, raw func(string) string, num func(string, int
 		if err != nil {
 			return "", err
 		}
-		if err := g.CreateEvent(or(arg("calendar"), g.Calendar), arg("summary"), st, en, arg("note")); err != nil {
+		note := arg("note") // her mark on it, as her agenda's own events have: what she put there she can take off again
+		if !strings.Contains(note, Mark) {
+			note = strings.TrimSpace(note + " " + Mark)
+		}
+		if err := g.CreateEvent(or(arg("calendar"), g.Calendar), arg("summary"), st, en, note); err != nil {
 			return "", err
 		}
 		return "added: " + arg("summary") + ", " + arg("start"), nil
+	case "google_calendar_remove":
+		// her own events only (nina-controller, 2026-12-12: "her own calendar only (never the person's)"): on Google her
+		// calendar and the person's are one, so hers are the events that carry her mark. One with people invited is
+		// not hers alone to cancel. No calendar argument: no other calendar is reached.
+		words := arg("event")
+		if words == "" {
+			return "", errors.New("event: words of the event's title")
+		}
+		evs, err := g.FindEvents(g.Calendar, words, 60, 20)
+		if err != nil {
+			return "", err
+		}
+		if d := arg("day"); d != "" {
+			var on []Event
+			for _, e := range evs {
+				if strings.HasPrefix(e.At, d) {
+					on = append(on, e)
+				}
+			}
+			evs = on
+		}
+		switch {
+		case len(evs) == 0:
+			return "", errors.New("no event with " + strconv.Quote(words) + " in the next 60 days: nothing removed")
+		case len(evs) > 1:
+			var l []string
+			for _, e := range evs {
+				l = append(l, e.Summary+" ("+e.At+")")
+			}
+			return "", errors.New("which one? " + strings.Join(l, "; ") + " (its day: day YYYY-MM-DD): nothing removed")
+		case !evs[0].Mine:
+			return "", errors.New(evs[0].Summary + " (" + evs[0].At + ") is the person's own event, not one Nina put there: nothing removed; the person removes it")
+		case evs[0].Guests:
+			return "", errors.New(evs[0].Summary + " (" + evs[0].At + ") has people invited: cancelling it is the person's; nothing removed")
+		}
+		if err := g.RemoveEvent(g.Calendar, evs[0].ID); err != nil {
+			return "", err
+		}
+		return "removed from the calendar: " + evs[0].Summary + " (" + evs[0].At + "); no one was mailed", nil
 	case "google_calendars":
 		cs, err := g.Calendars()
 		if err != nil || len(cs) == 0 {

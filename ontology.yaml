@@ -133,6 +133,7 @@ callbacks:
   google_docs_find: {operation: drive.search_files, target: account, receipt: file_page}
   google_doc_read: {operation: drive.read_file_content, target: file_id, receipt: file_text}
   google_calendar_invite: {operation: calendar.update_event, target: [calendar_id, event_id], receipt: updated_event}
+  google_calendar_remove: {operation: calendar.delete_event, target: [calendar_id, event_id], receipt: provider_ack}
   google_doc_write: {operation: drive.create_file, target: account, receipt: created_file}
   google_doc_change: {operation: docs.update_doc, target: file_id, receipt: doc_replies}
   google_doc_remove: {operation: drive.trash_file, target: file_id, receipt: provider_ack}
@@ -155,6 +156,7 @@ tools:
   google_docs_find: {read: document}
   google_doc_read: {read: document}
   google_calendar_invite: {deed: invite, class: person}     # the desk's invite (mild): people added to an event
+  google_calendar_remove: {deed: remove, class: appointment}   # lasting: one of her own events off the calendar (never the person's)
   google_doc_write: {deed: add, class: record}              # write_document
   google_doc_change: {deed: revise, class: document}        # change_document (lasting)
   google_doc_remove: {deed: remove, class: record}          # remove_document (lasting: Drive's trash, 30 days)
