@@ -34,7 +34,7 @@ pred cmd_event(target) : home.       % an event (its summary, start and duration
 pred cmd_todo(target) : home.        % a to-do (its summary and due date: the payload)
 pred cmd_remove(target) : home.      % an item off a list, or one of her own events off a calendar (its summary: the
                                      % payload; 2026-11-26, a calendar's 2026-12-12)
-pred failed(target) : home.          % the host: Home Assistant refused the write
+pred failed(target) : home.          % the host: the calendar's or list's service did not take the write
 pred theirs(target) : home.          % the host: the event named is the person's own (it has no mark of hers): left
 pred shared(target) : home.          % the host: the event named has people invited: left
 pred unclear(target) : home.         % the host: no event has those words, or several have: nothing taken off
@@ -71,6 +71,6 @@ stage serve {
   left_shared [dyn] : shared(C) -o ().
   %% I did not find one event by that name on {C}: there is none, or there are several. Tell me its day.
   left_unclear [dyn] : unclear(C) -o ().
-  %% It did not reach {C}: Home Assistant refused it.
+  %% It did not reach {C}: Google did not take it.
   write_failed [dyn] : failed(C) -o ().
 }
