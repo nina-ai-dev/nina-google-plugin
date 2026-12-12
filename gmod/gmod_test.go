@@ -450,9 +450,9 @@ func TestHerDeedsOnTheDesk(t *testing.T) {
 		{"google_calendar_invite", `{"event":"dentist","emails":"ana@example.org, bo@example.org"}`,
 			"invited to Dentist (2026-12-07 10:00): ana@example.org, bo@example.org; Google mails each one the invitation"},
 		{"google_calendar_invite", `{"event":"i","emails":"ana@example.org"}`,
-			"error: google_calendar_invite: which one? Dentist (2026-12-07 10:00); Holiday (2026-12-08) (its day: day YYYY-MM-DD): no one invited"},
+			"no one invited: several events have those words: Dentist (2026-12-07 10:00); Holiday (2026-12-08). Ask the person which one, then call again with its day (day YYYY-MM-DD)"},
 		{"google_calendar_invite", `{"event":"i","day":"2026-12-08","emails":"ana@example.org"}`, "invited to Holiday (2026-12-08): ana@example.org"},
-		{"google_calendar_invite", `{"event":"yoga","emails":"ana@example.org"}`, `error: google_calendar_invite: no event with "yoga" in the next 60 days`},
+		{"google_calendar_invite", `{"event":"yoga","emails":"ana@example.org"}`, `no one invited: no event with "yoga" in the next 60 days`},
 		{"google_calendar_invite", `{"event":"dentist","emails":"Ana"}`, `error: google_calendar_invite: "Ana" is not an address`},
 		{"google_calendar_invite", `{"event":"dentist"}`, "error: google_calendar_invite: emails:"},
 		{"google_doc_write", `{"title":"Packing list","text":"socks\ntea"}`, "written in the person's Drive: Packing list\n  id n1\n  https://docs/n1"},
@@ -524,12 +524,13 @@ func TestSheTakesOnlyHerOwnEventOffTheCalendar(t *testing.T) {
 	for _, c := range []struct{ args, want string }{
 		{`{"event":"plants"}`, "removed from the calendar: Water the plants (2026-12-08 09:00); no one was mailed"},
 		{`{"event":"water","day":"2026-12-09"}`, "removed from the calendar: Water the garden (2026-12-09 09:00)"},
-		{`{"event":"dentist"}`, "error: google_calendar_remove: Dentist (2026-12-07 10:00) is the person's own event, not one Nina put there: nothing removed"},
-		{`{"event":"lunch"}`, "error: google_calendar_remove: Team lunch (2026-12-10 12:00) has people invited: cancelling it is the person's; nothing removed"},
-		{`{"event":"water"}`, "error: google_calendar_remove: which one? Water the plants (2026-12-08 09:00); Water the garden (2026-12-09 09:00) (its day: day YYYY-MM-DD): nothing removed"},
-		{`{"event":"yoga"}`, `error: google_calendar_remove: no event with "yoga" in the next 60 days: nothing removed`},
-		{`{}`, "error: google_calendar_remove: event: words of the event's title"},
-		{`{"event":"dentist","calendar":"fam@group.calendar.google.com"}`, "error: google_calendar_remove: Dentist"}, // no other calendar is reached
+		// what it will not do is its answer, in words she can say: a failure reaches her tasks without its words
+		{`{"event":"dentist"}`, "nothing removed: Dentist (2026-12-07 10:00) is the person's own event, not one Nina put there. The person removes it themselves"},
+		{`{"event":"lunch"}`, "nothing removed: Team lunch (2026-12-10 12:00) has people invited; cancelling it is the person's"},
+		{`{"event":"water"}`, "nothing removed: several events have those words: Water the plants (2026-12-08 09:00); Water the garden (2026-12-09 09:00). Ask the person which one, then call again with its day (day YYYY-MM-DD)"},
+		{`{"event":"yoga"}`, `nothing removed: no event with "yoga" in the next 60 days`},
+		{`{}`, "error: google_calendar_remove: event: words of the event's title"}, // CONTROL: a malformed call is a failure still
+		{`{"event":"dentist","calendar":"fam@group.calendar.google.com"}`, "nothing removed: Dentist"}, // no other calendar is reached
 	} {
 		got, err := g.Tool("google_calendar_remove", []byte(c.args))
 		if err != nil {
