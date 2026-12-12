@@ -428,8 +428,16 @@ func (g *G) ReadDoc(id string) (title, text, url string, err error) {
 // (any Doc: documents); a file trashed or shared only when she made it or the person opened it with her (drive.file:
 // Google refuses the rest, and its refusal is said).
 
-// Event is one of a calendar's events as she finds it to change it.
-type Event struct{ ID, Summary, At string }
+// Mark is on every event she puts in a calendar (its description; nina-live agenda.Mark, the same words): it is
+// how one of hers is told from the person's own, in a calendar that holds both.
+const Mark = "(set by Nina)"
+
+// Event is one of a calendar's events as she finds it to change it. Mine: she put it there (it carries her Mark);
+// Guests: people are invited to it.
+type Event struct {
+	ID, Summary, At string
+	Mine, Guests    bool
+}
 
 // FindEvents: a calendar's events from now within days whose title has the words (case aside), the first n.
 func (g *G) FindEvents(id, words string, days, n int) ([]Event, error) {
@@ -455,7 +463,8 @@ func (g *G) FindEvents(id, words string, days, n int) ([]Event, error) {
 		if t, err := time.Parse(time.RFC3339, r.s(e+".start.dateTime")); err == nil {
 			at = t.In(now.Location()).Format("2006-01-02 15:04")
 		}
-		out = append(out, Event{r.s(e + ".id"), s, at})
+		out = append(out, Event{ID: r.s(e + ".id"), Summary: s, At: at,
+			Mine: strings.Contains(r.s(e+".description"), Mark), Guests: r.n(e+".attendees") > 0})
 	}
 	return out, nil
 }
@@ -472,6 +481,16 @@ func (g *G) Invite(cal, event string, emails []string) error {
 	}
 	_, err := g.call(g.CalendarURL, "update_event", obj("eventId", event, "calendarId", cal,
 		"addedAttendees=", "["+strings.Join(as, ",")+"]", "notificationLevel", "ALL"))
+	return err
+}
+
+// RemoveEvent: an event off a calendar (Google's delete_event), no one mailed about it (notificationLevel NONE: its
+// default is ALL). Which event may go is the caller's to decide: the tool takes only one of hers.
+func (g *G) RemoveEvent(cal, event string) error {
+	if cal == "primary" {
+		cal = ""
+	}
+	_, err := g.call(g.CalendarURL, "delete_event", obj("eventId", event, "calendarId", cal, "notificationLevel", "NONE"))
 	return err
 }
 

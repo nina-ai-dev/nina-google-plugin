@@ -348,7 +348,7 @@ func TestItsToolsAnswerAsTheProcessDid(t *testing.T) {
 	calls := strings.Join(f.calls, "\n")
 	for _, want := range []string{
 		`list_events {"startTime":"2026-12-05T16:30:00","endTime":"2026-12-08T16:30:00","orderBy":"startTime","pageSize":50,"timeZone":"Europe/Bucharest"} Bearer at1 true`,
-		`create_event {"summary":"Tea","startTime":"2026-12-06T17:00:00","endTime":"2026-12-06T18:00:00","notificationLevel":"NONE","timeZone":"Europe/Bucharest"}`,
+		`create_event {"summary":"Tea","startTime":"2026-12-06T17:00:00","endTime":"2026-12-06T18:00:00","notificationLevel":"NONE","timeZone":"Europe/Bucharest","description":"(set by Nina)"}`,
 		`list_tasks {"filter":{"taskListId":"L2","state":"UNCOMPLETED"},"pageSize":100}`, // its settings' list, by title
 		`create_task {"title":"eggs","taskListId":"L2","deadlineDate":"2026-12-09","timeZone":"Europe/Bucharest"}`,
 		`complete_task {"taskId":"t1"} Bearer at1 false`, // Tasks in the session form; Gmail, Calendar, Drive, Docs stateless
@@ -502,6 +502,62 @@ func TestHerDeedsOnTheDesk(t *testing.T) {
 	}
 	if strings.Contains(calls, "Rent 999") || strings.Contains(calls, `"owner"`) || strings.Contains(calls, `"writer"`) {
 		t.Errorf("CONTROL: a refused change reached Google:\n%s", calls)
+	}
+}
+
+// TestSheTakesOnlyHerOwnEventOffTheCalendar: google_calendar_remove deletes an event she put there herself (it carries
+// her mark), found by words of its title, and mails no one (nina-controller, 2026-12-12: "her own calendar only (never
+// the person's)"; on Google the two are one calendar, so the mark tells them apart). CONTROLS: the person's own event,
+// one with people invited, several with the words, none with them, and no words: nothing is deleted, and it is said.
+// An event her task tool adds carries the mark, so she can take it off again.
+func TestSheTakesOnlyHerOwnEventOffTheCalendar(t *testing.T) {
+	g, f, _ := setup(t)
+	f.tools[CalendarURL+" list_events"] = func(map[string]any) (any, error) {
+		return map[string]any{"events": []any{
+			map[string]any{"id": "e1", "summary": "Dentist", "start": map[string]any{"dateTime": "2026-12-07T08:00:00Z"}},
+			map[string]any{"id": "e3", "summary": "Water the plants", "description": "(set by Nina)", "start": map[string]any{"dateTime": "2026-12-08T07:00:00Z"}},
+			map[string]any{"id": "e4", "summary": "Water the garden", "description": "hose in the shed (set by Nina)", "start": map[string]any{"dateTime": "2026-12-09T07:00:00Z"}},
+			map[string]any{"id": "e5", "summary": "Team lunch", "description": "(set by Nina)", "start": map[string]any{"dateTime": "2026-12-10T10:00:00Z"},
+				"attendees": []any{map[string]any{"email": "ana@example.org"}}}}}, nil
+	}
+	f.tools[CalendarURL+" delete_event"] = func(map[string]any) (any, error) { return map[string]any{}, nil }
+	for _, c := range []struct{ args, want string }{
+		{`{"event":"plants"}`, "removed from the calendar: Water the plants (2026-12-08 09:00); no one was mailed"},
+		{`{"event":"water","day":"2026-12-09"}`, "removed from the calendar: Water the garden (2026-12-09 09:00)"},
+		{`{"event":"dentist"}`, "error: google_calendar_remove: Dentist (2026-12-07 10:00) is the person's own event, not one Nina put there: nothing removed"},
+		{`{"event":"lunch"}`, "error: google_calendar_remove: Team lunch (2026-12-10 12:00) has people invited: cancelling it is the person's; nothing removed"},
+		{`{"event":"water"}`, "error: google_calendar_remove: which one? Water the plants (2026-12-08 09:00); Water the garden (2026-12-09 09:00) (its day: day YYYY-MM-DD): nothing removed"},
+		{`{"event":"yoga"}`, `error: google_calendar_remove: no event with "yoga" in the next 60 days: nothing removed`},
+		{`{}`, "error: google_calendar_remove: event: words of the event's title"},
+		{`{"event":"dentist","calendar":"fam@group.calendar.google.com"}`, "error: google_calendar_remove: Dentist"}, // no other calendar is reached
+	} {
+		got, err := g.Tool("google_calendar_remove", []byte(c.args))
+		if err != nil {
+			got = "error: " + err.Error()
+		}
+		if !strings.HasPrefix(got, c.want) {
+			t.Errorf("google_calendar_remove %s:\n got %q\nwant %q", c.args, got, c.want)
+		}
+	}
+	var deleted []string
+	for _, c := range f.calls {
+		if strings.HasPrefix(c, "delete_event ") {
+			deleted = append(deleted, c)
+		}
+		if strings.HasPrefix(c, "list_events ") && strings.Contains(c, "calendarId") {
+			t.Errorf("CONTROL: another calendar was read: %s", c)
+		}
+	}
+	want := []string{`delete_event {"eventId":"e3","notificationLevel":"NONE"}`, `delete_event {"eventId":"e4","notificationLevel":"NONE"}`}
+	if len(deleted) != 2 || !strings.HasPrefix(deleted[0], want[0]) || !strings.HasPrefix(deleted[1], want[1]) {
+		t.Errorf("deleted %q, want exactly %q (CONTROL: the person's event, the one with guests and the ambiguous ask delete nothing)", deleted, want)
+	}
+	// what her task tool adds carries her mark, beside a note of the task's own
+	if _, err := g.Tool("google_calendar_add", []byte(`{"summary":"Tea","start":"2026-12-06 17:00","end":"2026-12-06 18:00","note":"bring cake"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if last := f.calls[len(f.calls)-1]; !strings.Contains(last, `"description":"bring cake (set by Nina)"`) {
+		t.Errorf("her event is added without her mark: %s", last)
 	}
 }
 
