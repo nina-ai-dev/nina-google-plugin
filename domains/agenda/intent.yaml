@@ -5,7 +5,7 @@ persona: |
 verbs:
   - {verb: EVENT, meaning: "put an event in the calendar (summary, start, minutes)"}
   - {verb: TODO, meaning: "add a to-do to a task list, or an item to the shopping list (summary, due)"}
-  - {verb: REMOVE, meaning: "take an item off a task list or the shopping list (done, bought, not wanted any more)"}
+  - {verb: REMOVE, meaning: "take an item off a task list or the shopping list (done, bought, not wanted any more), or one of Nina's own events off the calendar (summary, calendar, due: its day)"}
 slots:
   summary: string
   start: string
@@ -19,7 +19,9 @@ guidance: |
   30). `due` is a to-do's date, YYYY-MM-DD, or empty. `calendar` is "nina" unless the person names
   another: their own calendar ("my own calendar", "my calendar") is "the person's own calendar" (the rules
   refuse it: say so), the test calendar only when they say "test calendar"; `list` is "my tasks" unless they name another ("the shopping list": "shopping"). REMOVE's
-  `summary` is the item as the person says it.
+  `summary` is the item as the person says it. To take an event off the calendar, REMOVE with `calendar` ("nina"
+  unless they name another) and no `list`; `due` is the event's day, YYYY-MM-DD, when they say it. Only an event Nina
+  put there herself is taken off: the rules say when it is the person's own.
 examples:
   - ["put the dentist tomorrow at ten in the calendar", {"intent":"EVENT","summary":"Dentist","start":"2026-11-25T10:00","minutes":60}]
   - ["add buy batteries to my tasks", {"intent":"TODO","summary":"Buy batteries"}]
@@ -27,6 +29,7 @@ examples:
   - ["add milk to the shopping list", {"intent":"TODO","summary":"Milk","list":"shopping"}]
   - ["take call the bank off my tasks", {"intent":"REMOVE","summary":"Call the bank"}]
   - ["remove milk from the shopping list", {"intent":"REMOVE","summary":"Milk","list":"shopping"}]
+  - ["take watering the plants off the calendar", {"intent":"REMOVE","summary":"Water the plants","calendar":"nina"}]
 spoken:
   heading: Spoken response (after the JSON)
   text: |

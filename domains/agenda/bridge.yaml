@@ -14,5 +14,8 @@ concepts:
 offers:
   EVENT:  {operation: calendar.create_event, entity: event, deed: add, class: appointment}
   TODO:   {operation: tasks.create_task, entity: item, deed: add, class: entry}
-  # a proposal of her own must say which item: no default list, and no empty one
+  # a proposal of her own must say which item: no default list, and no empty one. REMOVE on a calendar (one of her
+  # own events off it, 2026-12-12) is weighed by this offer too, as remove entry: an offer is one deed on one class per
+  # verb. Her task's google_calendar_remove is remove appointment (ontology.yaml); both are lasting and ask the same
+  # consent (nina-narratives ontology/test_holds.py), so the gate holds them alike
   REMOVE: {operation: tasks.complete_task, entity: item, deed: remove, class: entry, takes: {summary: what}}

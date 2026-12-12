@@ -13,6 +13,10 @@ steps:
   # A removal cannot be taken back, so it is held. Nothing can doubt it, and it needs no person's yes (the user's
   # decision, 2026-12-01).
   - {say: "the owner's removal is held, nothing can speak against it, and it goes ahead", ask: REMOVE, as: owner, slots: {list: shopping}, answer: held, rule: "remove[L=shopping]", ends: done, going: {}}
-  - {say: "the agenda's own rules still say what can be removed", ask: REMOVE, as: owner, slots: {calendar: nina_cal}, answer: held, rule: "remove_cal[L=nina_cal]", ends: refused, going: {}}
+  - {say: "one of her own events comes off her calendar the same way: held, and it goes ahead", ask: REMOVE, as: owner, slots: {calendar: nina_cal}, answer: held, rule: "remove_cal[L=nina_cal]", ends: done, going: {}}
+  - {say: "the agenda's own rules still say what can be removed: nothing off the person's own calendar", ask: REMOVE, as: owner, slots: {calendar: person_cal}, answer: held, rule: remove_theirs, ends: refused, going: {}}
+  - {say: "nor may a guest take an event off", ask: REMOVE, as: guest, slots: {calendar: nina_cal}, answer: turned_away, rule: none, ends: none, going: {}}
+  - {say: "the event named was the person's own: the host left it", world: ["+theirs(nina_cal)"]}
+  - {say: "and that is said, after done", beat: true, rule: "left_theirs[C=nina_cal]", going: {}}
   - {say: "the host could not write it, after done", world: ["+failed(shopping)"]}
   - {say: "so done is no proof, and she is told nothing", beat: true, rule: "write_failed[C=shopping]", going: {}}

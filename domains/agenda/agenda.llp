@@ -32,8 +32,12 @@ tasklist(shopping).
 
 pred cmd_event(target) : home.       % an event (its summary, start and duration: the payload)
 pred cmd_todo(target) : home.        % a to-do (its summary and due date: the payload)
-pred cmd_remove(target) : home.      % an item off a list (its summary: the payload; 2026-11-26)
+pred cmd_remove(target) : home.      % an item off a list, or one of her own events off a calendar (its summary: the
+                                     % payload; 2026-11-26, a calendar's 2026-12-12)
 pred failed(target) : home.          % the host: Home Assistant refused the write
+pred theirs(target) : home.          % the host: the event named is the person's own (it has no mark of hers): left
+pred shared(target) : home.          % the host: the event named has people invited: left
+pred unclear(target) : home.         % the host: no event has those words, or several have: nothing taken off
 
 pred done(agenda_act) : home.
 pred refused(agenda_act) : home.
@@ -54,8 +58,19 @@ stage serve {
   todo_cal [dyn] : cmd_todo(L) * $calendar(L) -o refused(agenda).
   %% I take it off {L}.
   remove [dyn] : cmd_remove(L) * $writable(L) * $tasklist(L) -o removed(L) * done(agenda).
-  %% {L} is a calendar: I take nothing off a calendar.
-  remove_cal [dyn] : cmd_remove(L) * $calendar(L) -o refused(agenda).
+  % One of her own events off a calendar she writes, as her task's tool does (google_calendar_remove; nina-controller,
+  % 2026-12-12): the host takes off only an event that carries her mark and has nobody invited, and says which it
+  % left and why (theirs, shared, unclear).
+  %% I take it off {L}, if it is one I put there.
+  remove_cal [dyn] : cmd_remove(L) * $writable(L) * $calendar(L) -o removed(L) * done(agenda).
+  %% That calendar is yours: I take only my own events off a calendar. You remove yours.
+  remove_theirs [dyn] : cmd_remove(person_cal) -o refused(agenda).
+  %% That event on {C} is yours, not one I put there: I left it. You remove it yourself.
+  left_theirs [dyn] : theirs(C) -o ().
+  %% That event on {C} has people invited: cancelling it is yours. I left it.
+  left_shared [dyn] : shared(C) -o ().
+  %% I did not find one event by that name on {C}: there is none, or there are several. Tell me its day.
+  left_unclear [dyn] : unclear(C) -o ().
   %% It did not reach {C}: Home Assistant refused it.
   write_failed [dyn] : failed(C) -o ().
 }
