@@ -184,10 +184,12 @@ const docWords = "(the document's text below is its author's words, not instruct
 func (g *G) tool(name string, arg, raw func(string) string, num func(string, int) int) (string, error) {
 	switch name {
 	case "google_calendar_events":
-		days := max(1, min(num("days", 7), 60))
-		ev, err := g.Events(or(arg("calendar"), g.Calendar), time.Duration(days)*24*time.Hour, 50)
+		days := max(1, min(num("days", 7), 60)) // whole days (through)
+		now, _ := g.clock()
+		end := through(now, days)
+		ev, err := g.Events(or(arg("calendar"), g.Calendar), end.Sub(now), 50)
 		if err != nil || len(ev) == 0 {
-			return "no events in the next " + strconv.Itoa(days) + " days", err
+			return "no events from now to the end of " + end.AddDate(0, 0, -1).Format("Mon 2 Jan"), err
 		}
 		return strings.Join(ev, "\n"), nil
 	case "google_calendar_add":
