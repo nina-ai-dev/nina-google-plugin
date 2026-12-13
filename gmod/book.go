@@ -440,6 +440,12 @@ func choose(hs []Heard, arg, what string) (string, bool) {
 	return string(b), true
 }
 
+// addressLike: words that are an address as heard ("@", or " at " spoken).
+func addressLike(w string) bool {
+	w = strings.ToLower(w)
+	return strings.Contains(w, "@") || strings.Contains(w, " at ")
+}
+
 // addressesOf: the addresses in a list said with commas or semicolons (spoken ones keep their spaces until normAddr).
 func addressesOf(s string) []string {
 	var out []string

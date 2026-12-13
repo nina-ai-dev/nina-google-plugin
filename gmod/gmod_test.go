@@ -914,7 +914,9 @@ func TestAnAddressHeardIsCheckedAgainstTheBook(t *testing.T) {
 		{"nina_mail_draft", `{"to":"Erin.Cooper@example.net","body":"Hi"}`, "drafted in Gmail"},
 		// her book read
 		{"google_contacts_find", `{"words":"erin"}`, "the person's contacts that answer to \"erin\":\nErin Cooper, erin.cooper@example.net (other contacts)"},
-		{"google_contacts_find", `{"words":"aaroncooper@example.net"}`, "the person's contacts that answer to \"aaroncooper@example.net\":\nErin Cooper, erin.cooper@example.net"},
+		// a misheard address is never resolved by the find (Pascal, 2026-12-13): the deed's own check asks the person
+		{"google_contacts_find", `{"words":"aaroncooper@example.net"}`, "\"aaroncooper@example.net\" is not an address in the person's contacts, as it is. Do not pick a contact"},
+		{"google_contacts_find", `{"words":"erin.cooper@example.net"}`, "the person's contacts that answer to \"erin.cooper@example.net\":\nErin Cooper, erin.cooper@example.net"},
 		{"google_contacts_find", `{"words":"pat"}`, "the person's contacts that answer to \"pat\":\nPat Rivers, pat.rivers@gmail.com (contacts)"},
 		{"google_contacts_find", `{"words":"Zed"}`, `no one in the person's contacts answers to "Zed": she sends to no one outside them`},
 	} {

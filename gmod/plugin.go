@@ -485,6 +485,20 @@ func (g *G) tool(name string, arg, raw func(string) string, num func(string, int
 			return "", errors.New("words: a name, or an address as heard")
 		}
 		cs, unread := g.Find(words)
+		if addressLike(words) { // an address as heard: only the one the book has as it is; a close one is never her pick
+			exact := cs[:0:0]      // (Pascal, 2026-12-13: a misheard address found Vlad K. here, and the task invited him
+			for _, c := range cs { // with no one choosing: the deed's own check, the which-one card, was passed by)
+				if canon(c.Address) == canon(words) {
+					exact = append(exact, c)
+				}
+			}
+			if len(exact) == 0 && len(cs) > 0 {
+				return strconv.Quote(words) + " is not an address in the person's contacts, as it is. Do not pick a " +
+					"contact for it yourself: call the deed (invite, share, draft) with the address as the person said it; " +
+					"the person is shown the contacts it is close to and chooses.", nil
+			}
+			cs = exact
+		}
 		var out []string
 		for _, c := range cs {
 			out = append(out, contactWords(c)+" ("+c.Source+")")
