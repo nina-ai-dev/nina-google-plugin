@@ -10,8 +10,9 @@ import (
 // The person's contact book, and the check every address she sends to passes (the user, 2026-12-13: "contact books,
 // with query and verification"; an invite went to two addresses speech recognition had misheard, 2 and 4 characters
 // off, possibly real people). An address heard is used only when it is one of the book's; one close to an entry is
-// asked as "did you mean"; one the book does not know is spelled back to the person on her confirm card, and goes only
-// on their yes (her host's held call: the model cannot give it).
+// asked as "did you mean", and nothing is sent (their yes means the book's entry); one the book does not know is
+// refused, whatever anyone says: "If the address is not in her address book, she doesn't send it" (the user,
+// 2026-12-13). The person adds it to their Google contacts first.
 //
 // The book: the person's Google contacts and "other contacts" (People API: people they mailed or who mailed them),
 // and the people they sent mail to (Gmail). Read again after bookFresh; a source that cannot be read is said, and
@@ -249,23 +250,13 @@ type Heard struct {
 	Meant []Contact // not in the book, but close to these
 }
 
-// Check: each address against the book. confirmed: the addresses the person said yes to on her confirm card (her
-// host adds them to the call on their yes; the model's own are taken away there).
-func (g *G) Check(heard, confirmed []string) []Heard {
+// Check: each address against the book.
+func (g *G) Check(heard []string) []Heard {
 	book, _ := g.Book()
-	yes := map[string]bool{}
-	for _, c := range confirmed {
-		yes[canon(c)] = true
-	}
 	out := make([]Heard, 0, len(heard))
 	for _, h := range heard {
 		a := normAddr(h)
 		r := Heard{Said: a}
-		if yes[canon(a)] {
-			r.Known = &Contact{Address: a, Source: "the person's yes"}
-			out = append(out, r)
-			continue
-		}
 		type scored struct {
 			c Contact
 			d int
@@ -360,27 +351,6 @@ func nameMatch(q string, c Contact) (int, bool) {
 	return score, true
 }
 
-// spell: an address as she says it, letter by letter: "o w l s, at example dot org".
-func spell(a string) string {
-	local, domain := splitAt(a)
-	var w []string
-	for _, r := range local {
-		switch r {
-		case '.':
-			w = append(w, "dot")
-		case '_':
-			w = append(w, "underscore")
-		case '-':
-			w = append(w, "dash")
-		case '+':
-			w = append(w, "plus")
-		default:
-			w = append(w, string(r))
-		}
-	}
-	return strings.Join(w, " ") + ", at " + strings.ReplaceAll(domain, ".", " dot ")
-}
-
 // contactWords: an entry as she names it: "Ana Example, ana@example.org".
 func contactWords(c Contact) string {
 	if c.Name == "" {
@@ -390,11 +360,11 @@ func contactWords(c Contact) string {
 }
 
 // verdict: what the book says of the addresses heard, for a deed to people (an invitation, a share, a draft): the
-// addresses to use (the book's own); or, when any is not known: ask, a question to put to the person now (no call is
-// made), or hold, the addresses to spell back on her confirm card (askPerson). ask comes first: a "did you mean" is
-// settled before a stranger's address is spelled.
-func verdict(hs []Heard) (use []string, ask string, hold []string) {
-	var asks []string
+// addresses to use (the book's own), or no: why nothing is done, said to the person. One close to an entry is asked
+// as "did you mean" (on their yes she calls again with the book's address); one the book does not know is refused,
+// and no yes lets it go.
+func verdict(hs []Heard) (use []string, no string) {
+	var asks, unknown []string
 	for _, h := range hs {
 		switch {
 		case h.Known != nil:
@@ -406,33 +376,20 @@ func verdict(hs []Heard) (use []string, ask string, hold []string) {
 			}
 			asks = append(asks, strconv.Quote(h.Said)+" is not in the person's contacts. Did they mean "+strings.Join(m, ", or ")+"?")
 		default:
-			hold = append(hold, h.Said)
+			unknown = append(unknown, h.Said)
 		}
 	}
+	var say []string
 	if len(asks) > 0 {
-		ask = strings.Join(asks, " ")
-		if len(hold) > 0 {
-			var s []string
-			for _, a := range hold {
-				s = append(s, a+" (spelled: "+spell(a)+")")
-			}
-			ask += " Not in their contacts either: " + strings.Join(s, "; ") + "."
-		}
-		ask += " Ask the person, then call again with the addresses they choose. Nothing was sent."
+		say = append(say, strings.Join(asks, " ")+" Ask the person; on their yes call again with the contact's address.")
 	}
-	return use, ask, hold
-}
-
-// askPerson: the answer that has her host hold the call for the person's yes on her confirm card (nina-live
-// app/askperson.go): what, the exact deed in words with each address spelled; confirm, the addresses their yes lets
-// go. On a yes her host calls the tool again with confirmed: those addresses.
-func askPerson(what string, addrs []string) string {
-	var s []string
-	for _, a := range addrs {
-		s = append(s, a+" (spelled: "+spell(a)+")")
+	if len(unknown) > 0 {
+		say = append(say, strings.Join(unknown, ", ")+" isn't in your contacts, so I won't send to it. Add them to your Google contacts first.")
 	}
-	what += ": " + strings.Join(s, "; ") + ", an address not in the person's contacts"
-	return `{"ask_person":` + string(obj("what", what, "confirm", strings.Join(addrs, ", "))) + `}`
+	if len(say) > 0 {
+		return nil, strings.Join(say, " ") + " Nothing was sent."
+	}
+	return use, ""
 }
 
 // addressesOf: the addresses in a list said with commas or semicolons (spoken ones keep their spaces until normAddr).
@@ -445,18 +402,6 @@ func addressesOf(s string) []string {
 			continue
 		}
 		if x != "" {
-			out = append(out, x)
-		}
-	}
-	return out
-}
-
-// confirmedOf: the confirmed argument (her host's: "a@x, b@y", or a JSON array of them).
-func confirmedOf(s string) []string {
-	s = strings.Trim(strings.TrimSpace(s), "[]")
-	var out []string
-	for _, x := range strings.Split(s, ",") {
-		if x = strings.Trim(strings.TrimSpace(x), `"`); x != "" {
 			out = append(out, x)
 		}
 	}

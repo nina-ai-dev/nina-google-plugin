@@ -379,9 +379,9 @@ func (g *G) tool(name string, arg, raw func(string) string, num func(string, int
 		if err := addresses(said); err != nil {
 			return "", err
 		}
-		emails, ask, hold := verdict(g.Check(said, confirmedOf(arg("confirmed"))))
-		if ask != "" { // a "did you mean": asked before anything is found or sent
-			return "no one invited: " + ask, nil
+		emails, no := verdict(g.Check(said))
+		if no != "" { // a "did you mean", or not in the book: said before anything is found or sent
+			return "no one invited: " + no, nil
 		}
 		cal := or(arg("calendar"), g.Calendar)
 		evs, err := g.FindEvents(cal, words, 60, 20)
@@ -402,9 +402,6 @@ func (g *G) tool(name string, arg, raw func(string) string, num func(string, int
 			return "no one invited: no event with " + strconv.Quote(words) + " in the next 60 days", nil
 		case len(evs) > 1:
 			return "no one invited: " + whichOne(evs), nil
-		}
-		if len(hold) > 0 { // an address the book does not know: spelled back on her confirm card, sent on the person's yes
-			return askPerson("invite to "+evs[0].Summary+" ("+evs[0].At+")", hold), nil
 		}
 		if err := g.Invite(cal, evs[0].ID, emails); err != nil {
 			return "", err
@@ -465,12 +462,9 @@ func (g *G) tool(name string, arg, raw func(string) string, num func(string, int
 		if err := addresses([]string{email}); err != nil {
 			return "", err
 		}
-		use, ask, hold := verdict(g.Check([]string{email}, confirmedOf(arg("confirmed"))))
-		switch {
-		case ask != "":
-			return "not shared: " + ask, nil
-		case len(hold) > 0:
-			return askPerson("share the document "+id+" as "+role+" with", hold), nil
+		use, no := verdict(g.Check([]string{email}))
+		if no != "" {
+			return "not shared: " + no, nil
 		}
 		email = use[0]
 		if err := g.ShareDoc(id, email, role); err != nil {
@@ -490,8 +484,8 @@ func (g *G) tool(name string, arg, raw func(string) string, num func(string, int
 		text := "the person's contacts that answer to " + strconv.Quote(words) + ":\n" + strings.Join(out, "\n") +
 			"\nWhen more than one, ask the person which; use the address as it is here."
 		if len(out) == 0 {
-			text = "no one in the person's contacts answers to " + strconv.Quote(words) + ": ask the person for the address, " +
-				"and spell it back to them; never make one up"
+			text = "no one in the person's contacts answers to " + strconv.Quote(words) + ": she sends to no one outside them; " +
+				"the person adds them to their Google contacts first. Never make an address up"
 		}
 		if len(unread) > 0 {
 			text += "\n(not read: " + strings.Join(unread, "; ") + ")"
@@ -598,12 +592,9 @@ func (g *G) tool(name string, arg, raw func(string) string, num func(string, int
 		if err := addresses(said); err != nil {
 			return "", err
 		}
-		to, ask, hold := verdict(g.Check(said, confirmedOf(arg("confirmed"))))
-		if ask != "" {
-			return "not drafted: " + ask, nil
-		}
-		if len(hold) > 0 {
-			return askPerson("draft a mail ("+strconv.Quote(arg("subject"))+") to", hold), nil
+		to, no := verdict(g.Check(said))
+		if no != "" {
+			return "not drafted: " + no, nil
 		}
 		if _, err := g.Draft(to, arg("subject"), arg("body"), arg("reply_to")); err != nil {
 			return "", err

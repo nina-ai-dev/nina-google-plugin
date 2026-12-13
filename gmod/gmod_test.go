@@ -879,9 +879,10 @@ func TestRemovingHerEventAsGoogleAnswersIt(t *testing.T) {
 // contact book's (nina-controller and the user, 2026-12-13: an invite went to two addresses speech recognition had
 // misheard, a dot dropped and a sound-alike, 2 and 4 characters off). Invented addresses of the same shapes. One the
 // book has, however written or said, goes as the book has it; one close to an entry is asked as "did you mean", with
-// no call to Google at all; one the book does not know is held for the person's yes on her confirm card, spelled out,
-// and goes only with it (confirmed: her host's, on that yes). CONTROLS: an address far from every entry, or close but
-// on another domain, is never snapped to one; nothing misheard reaches update_event, create_draft or share_file.
+// no call to Google at all; one the book does not know is refused, and no "confirmed" lets it go (the user,
+// 2026-12-13: "If the address is not in her address book, she doesn't send it"). CONTROLS: an address far from every
+// entry, or close but on another domain, is never snapped to one; nothing misheard or unknown reaches update_event,
+// create_draft or share_file; a book address goes, confirmed or not.
 func TestAnAddressHeardIsCheckedAgainstTheBook(t *testing.T) {
 	g, f, _ := setup(t)
 	f.tools[GmailURL+" create_draft"] = func(map[string]any) (any, error) { return map[string]any{"id": "dr1"}, nil }
@@ -893,14 +894,19 @@ func TestAnAddressHeardIsCheckedAgainstTheBook(t *testing.T) {
 			`no one invited: "kitoraf77b@example.net" is not in the person's contacts. Did they mean kit.ora77b@example.net?`},
 		{"nina_mail_draft", `{"to":"aaroncooper@example.net","body":"Hi"}`, `not drafted: "aaroncooper@example.net" is not in the person's contacts. Did they mean Erin Cooper`},
 		{"google_doc_share", `{"id":"n1","email":"kitoraf77b@example.net"}`, `not shared: "kitoraf77b@example.net" is not in the person's contacts. Did they mean kit.ora77b@example.net?`},
-		// unknown: held for the person's yes, spelled
+		// unknown: refused, a yes or not
 		{"google_calendar_invite", `{"event":"dentist","emails":"zed.quinn@example.net"}`,
-			`{"ask_person":{"what":"invite to Dentist (2026-12-07 10:00): zed.quinn@example.net (spelled: z e d dot q u i n n, at example dot net), an address not in the person's contacts","confirm":"zed.quinn@example.net"}}`},
-		{"google_calendar_invite", `{"event":"dentist","emails":"erin.cooper@other.net"}`, `{"ask_person":{"what":"invite to Dentist (2026-12-07 10:00): erin.cooper@other.net`},
-		{"nina_mail_draft", `{"to":"zed.quinn@example.net","subject":"Tea","body":"Hi"}`, `{"ask_person":{"what":"draft a mail (\"Tea\") to: zed.quinn@example.net (spelled`},
-		{"google_doc_share", `{"id":"n1","email":"zed.quinn@example.net"}`, `{"ask_person":{"what":"share the document n1 as reader with: zed.quinn@example.net`},
-		// the person's yes (her host's confirmed): it goes
-		{"google_calendar_invite", `{"event":"holiday","emails":"zed.quinn@example.net","confirmed":"zed.quinn@example.net"}`, "invited to Holiday (2026-12-08): zed.quinn@example.net"},
+			"no one invited: zed.quinn@example.net isn't in your contacts, so I won't send to it. Add them to your Google contacts first. Nothing was sent."},
+		{"google_calendar_invite", `{"event":"dentist","emails":"erin.cooper@other.net"}`, "no one invited: erin.cooper@other.net isn't in your contacts"},
+		{"nina_mail_draft", `{"to":"zed.quinn@example.net","subject":"Tea","body":"Hi"}`, "not drafted: zed.quinn@example.net isn't in your contacts"},
+		{"google_doc_share", `{"id":"n1","email":"zed.quinn@example.net"}`, "not shared: zed.quinn@example.net isn't in your contacts"},
+		{"google_calendar_invite", `{"event":"holiday","emails":"zed.quinn@example.net","confirmed":"zed.quinn@example.net"}`, "no one invited: zed.quinn@example.net isn't in your contacts"},
+		{"google_doc_share", `{"id":"n1","email":"zed.quinn@example.net","confirmed":"zed.quinn@example.net"}`, "not shared: zed.quinn@example.net isn't in your contacts"},
+		{"nina_mail_draft", `{"to":"zed.quinn@example.net","body":"Hi","confirmed":"zed.quinn@example.net"}`, "not drafted: zed.quinn@example.net isn't in your contacts"},
+		// one of the book and one not: nobody invited
+		{"google_calendar_invite", `{"event":"holiday","emails":"ana@example.org, zed.quinn@example.net"}`, "no one invited: zed.quinn@example.net isn't in your contacts"},
+		// CONTROL: the book's own goes, with confirmed set too
+		{"google_calendar_invite", `{"event":"holiday","emails":"team@example.org","confirmed":"team@example.org"}`, "invited to Holiday (2026-12-08): team@example.org"},
 		// the book's own, however written or said: as the book has it
 		{"google_calendar_invite", `{"event":"holiday","emails":"BO@example.org"}`, "invited to Holiday (2026-12-08): bo@example.org"},
 		{"google_calendar_invite", `{"event":"holiday","emails":"ana at example dot org"}`, "invited to Holiday (2026-12-08): ana@example.org"},
@@ -910,7 +916,7 @@ func TestAnAddressHeardIsCheckedAgainstTheBook(t *testing.T) {
 		{"google_contacts_find", `{"words":"erin"}`, "the person's contacts that answer to \"erin\":\nErin Cooper, erin.cooper@example.net (other contacts)"},
 		{"google_contacts_find", `{"words":"aaroncooper@example.net"}`, "the person's contacts that answer to \"aaroncooper@example.net\":\nErin Cooper, erin.cooper@example.net"},
 		{"google_contacts_find", `{"words":"pat"}`, "the person's contacts that answer to \"pat\":\nPat Rivers, pat.rivers@gmail.com (contacts)"},
-		{"google_contacts_find", `{"words":"Zed"}`, `no one in the person's contacts answers to "Zed": ask the person for the address`},
+		{"google_contacts_find", `{"words":"Zed"}`, `no one in the person's contacts answers to "Zed": she sends to no one outside them`},
 	} {
 		got, err := g.Tool(c.name, []byte(c.args))
 		if err != nil {
@@ -930,17 +936,17 @@ func TestAnAddressHeardIsCheckedAgainstTheBook(t *testing.T) {
 				t.Errorf("CONTROL: a misheard address reached Google: %s", line)
 			}
 		}
-		if strings.Contains(line, "zed.quinn") && !strings.Contains(line, `"eventId":"e2"`) {
-			t.Errorf("CONTROL: an unknown address went without the person's yes: %s", line)
+		if strings.Contains(line, "zed.quinn") {
+			t.Errorf("CONTROL: an address not in the book reached Google: %s", line)
 		}
 	}
 	if n := strings.Count(calls, "update_event "); n != 4 {
-		t.Errorf("%d invitations, want 4 (the confirmed one, three of the book):\n%s", n, calls)
+		t.Errorf("%d invitations, want 4 (the book's own):\n%s", n, calls)
 	}
 	if n := strings.Count(calls, "create_draft "); n != 1 {
 		t.Errorf("%d drafts, want 1:\n%s", n, calls)
 	}
 	if strings.Contains(calls, "share_file ") {
-		t.Errorf("CONTROL: a share went without the book or a yes:\n%s", calls)
+		t.Errorf("CONTROL: a share went to an address not in the book:\n%s", calls)
 	}
 }
