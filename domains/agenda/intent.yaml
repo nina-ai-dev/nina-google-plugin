@@ -25,6 +25,9 @@ guidance: |
   put there herself is taken off: the rules say when it is the person's own. `scope` is only for an event that
   repeats, and only as the person says it: "one" (just this one occurrence: its day in `due`) or "all" (every
   occurrence); when they have not said, leave it out and the rules ask "just this one, or all of them?".
+  It invites nobody and puts no guest on an event: to invite someone, share an event or change one that is there,
+  none of these intents is the deed; hand it to your task (delegate). Never make a new event or take one off to do it
+  (Pascal, 2026-12-13: "send an invitation for my event to …" made a second event titled with the address).
 examples:
   - ["put the dentist tomorrow at ten in the calendar", {"intent":"EVENT","summary":"Dentist","start":"2026-11-25T10:00","minutes":60}]
   - ["add buy batteries to my tasks", {"intent":"TODO","summary":"Buy batteries"}]
