@@ -1060,3 +1060,42 @@ func TestHerContactsFacilityReadsTheBook(t *testing.T) {
 		t.Error("CONTROL: an id is its address's, as the book compares them")
 	}
 }
+
+// Her Tasks panel's tools (nina-live docs/design/google-panels.md): the lists and a list's open tasks as JSON (its
+// config's list the default), a typed task added, a tick completing one open task by its id. CONTROLS: an id not open
+// on that list is refused and nothing completed; no title, nothing added.
+func TestHerTasksPanelsTools(t *testing.T) {
+	g, f, _ := setup(t)
+	out, err := g.Tool("nina_tasks_read", []byte(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"list":"L2","lists":[{"id":"L1","title":"My Tasks"},{"id":"L2","title":"Groceries"}],"items":[{"id":"t1","title":"milk","due":"2026-12-06","done":false},{"id":"t2","title":"bread","due":"2026-12-07","done":false}]}`; out != want {
+		t.Errorf("read:\n got %s\nwant %s", out, want)
+	}
+	if out, _ := g.Tool("nina_tasks_read", []byte(`{"list":"L1"}`)); !strings.Contains(out, `"list":"L1"`) || !strings.Contains(out, `"items":[]`) {
+		t.Errorf("another list: %s", out)
+	}
+	if _, err := g.Tool("nina_task_add", []byte(`{"list":"L2","title":"eggs"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.Tool("nina_task_done", []byte(`{"list":"L2","id":"t2"}`)); err != nil {
+		t.Fatal(err)
+	}
+	n := len(f.calls)
+	if _, err := g.Tool("nina_task_done", []byte(`{"list":"L2","id":"t9"}`)); err == nil {
+		t.Error("CONTROL: an id not open on the list was completed")
+	}
+	if _, err := g.Tool("nina_task_add", []byte(`{"list":"L2","title":" "}`)); err == nil {
+		t.Error("CONTROL: a task without a title was added")
+	}
+	calls := strings.Join(f.calls, "\n")
+	if !strings.Contains(calls, `create_task {"title":"eggs","taskListId":"L2"`) || !strings.Contains(calls, `complete_task {"taskId":"t2"}`) {
+		t.Errorf("calls:\n%s", calls)
+	}
+	for _, c := range f.calls[n:] {
+		if strings.HasPrefix(c, "complete_task") || strings.HasPrefix(c, "create_task") {
+			t.Errorf("CONTROL: %s", c)
+		}
+	}
+}

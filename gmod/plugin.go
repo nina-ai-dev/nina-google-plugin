@@ -562,6 +562,53 @@ func (g *G) tool(name string, arg, raw func(string) string, num func(string, int
 			return "", errors.New("no contact of the person's with that id")
 		}
 		return string(obj("entry=", entryJSON(c))), nil
+	case "nina_tasks_read": // her Tasks panel (nina-live: the panel's tasks_read): the lists, one list's open tasks, as JSON
+		ls, err := g.TaskLists()
+		if err != nil {
+			return "", err
+		}
+		list := arg("list")
+		if list == "" {
+			if id, err := g.listID(g.List); err == nil && id != "~default" {
+				list = id
+			} else if len(ls) > 0 {
+				list = ls[0].ID
+			}
+		}
+		ts, err := g.Tasks(list)
+		if err != nil {
+			return "", err
+		}
+		var lj, tj []string
+		for _, l := range ls {
+			lj = append(lj, string(obj("id", l.ID, "title", l.Title)))
+		}
+		for _, t := range ts {
+			tj = append(tj, string(obj("id", t.ID, "title", t.Title, "due", t.Due, "done=", "false")))
+		}
+		return string(obj("list", list, "lists=", "["+strings.Join(lj, ",")+"]", "items=", "["+strings.Join(tj, ",")+"]")), nil
+	case "nina_task_add": // her Tasks panel's Add a task: the person's own touch
+		if strings.TrimSpace(arg("title")) == "" {
+			return "", errors.New("a task's title")
+		}
+		if err := g.AddItem(arg("list"), arg("title"), arg("due"), ""); err != nil {
+			return "", err
+		}
+		return string(obj("added", arg("title"))), nil
+	case "nina_task_done": // her Tasks panel's tick: one open task of that list, by its id, completed (it can be brought back)
+		ts, err := g.Tasks(arg("list"))
+		if err != nil {
+			return "", err
+		}
+		for _, t := range ts {
+			if t.ID == arg("id") {
+				if _, err := g.call(g.TasksURL, "complete_task", obj("taskId", t.ID)); err != nil {
+					return "", err
+				}
+				return string(obj("done", t.Title)), nil
+			}
+		}
+		return "", errors.New("no open task with that id on that list")
 	case "google_tasks":
 		ts, err := g.Tasks(or(arg("list"), g.List))
 		if err != nil || len(ts) == 0 {

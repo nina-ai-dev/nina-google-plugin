@@ -4,7 +4,7 @@
 name: google-services
 kind: full
 category: services/google
-version: 0.18.4
+version: 0.18.5
 line: "Google: one search across your Gmail, Drive, Calendar and Chat; her Calendar, Tasks and Gmail (through Google's MCP servers), YouTube on her screen, photos into her albums"
 domains: [agenda]               # domains/<pkg>; images in domains/images.golden
 composed_in: [devices, workspaces/live/domains]   # nina-narratives
@@ -80,6 +80,15 @@ module:                         # a WASM module in Nina's own process, on her co
     - name: nina_contacts_find
       description: "Her contacts facility's (nina-live): the person's contact book's entries the words answer (a name, an address as heard), or with no words all of them by name, as JSON: id (g-…), name, mail, source."
       input_schema: {"properties": {"words": {"description": "a name, or an address as heard; none: the whole book", "type": "string"}}, "required": [], "type": "object"}
+    - name: nina_tasks_read
+      description: "Her Tasks panel's (nina-live): the person's task lists and one list's open tasks (default their first), as JSON: list, lists [{id, title}], items [{id, title, due, done}]."
+      input_schema: {"properties": {"list": {"description": "a list's id (default the person's first)", "type": "string"}}, "required": [], "type": "object"}
+    - name: nina_task_add
+      description: "Her Tasks panel's (nina-live): a task the person typed, on that list."
+      input_schema: {"properties": {"due": {"description": "YYYY-MM-DD (optional)", "type": "string"}, "list": {"description": "a list's id", "type": "string"}, "title": {"description": "the task", "type": "string"}}, "required": ["title"], "type": "object"}
+    - name: nina_task_done
+      description: "Her Tasks panel's (nina-live): one open task of that list, by its id, completed (the person's tick)."
+      input_schema: {"properties": {"id": {"description": "the task's id", "type": "string"}, "list": {"description": "the list's id", "type": "string"}}, "required": ["id"], "type": "object"}
     - name: nina_contacts_read
       description: "Her contacts facility's (nina-live): one entry of the person's contact book by its id (g-…), as JSON."
       input_schema: {"properties": {"id": {"description": "the entry's id", "type": "string"}}, "required": ["id"], "type": "object"}
