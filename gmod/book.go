@@ -1,9 +1,6 @@
 package gmod
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"sort"
 	"strconv"
 	"strings"
@@ -413,13 +410,8 @@ func choose(hs []Heard, arg, what string) (string, bool) {
 	if at < 0 {
 		return "", false
 	}
-	type option struct {
-		ID     string            `json:"id"`
-		Label  string            `json:"label"`
-		Detail string            `json:"detail"`
-		Args   map[string]string `json:"args"`
-	}
-	var opts []option
+	const hexd = "0123456789abcdef"
+	var opts []string // each option's JSON, by the module's own builder (no encoding/json in the module: go.yml)
 	for _, c := range hs[at].Meant {
 		list := make([]string, len(hs))
 		for i, h := range hs {
@@ -432,12 +424,19 @@ func choose(hs []Heard, arg, what string) (string, bool) {
 				list[i] = h.Said
 			}
 		}
-		sum := sha256.Sum256([]byte(canon(c.Address)))
-		opts = append(opts, option{ID: "g-" + hex.EncodeToString(sum[:4]), Label: or(c.Name, c.Address), Detail: c.Address,
-			Args: map[string]string{arg: strings.Join(list, ", ")}})
+		h := uint32(2166136261) // FNV-1a of its address: the option's id (crypto would link os into the module)
+		for _, x := range []byte(canon(c.Address)) {
+			h = (h ^ uint32(x)) * 16777619
+		}
+		id := []byte("g-")
+		for k := 28; k >= 0; k -= 4 {
+			id = append(id, hexd[h>>uint(k)&15])
+		}
+		opts = append(opts, string(obj("id", string(id), "label", or(c.Name, c.Address), "detail", c.Address,
+			"args=", string(obj(arg, strings.Join(list, ", "))))))
 	}
-	b, _ := json.Marshal(map[string]any{"choose": map[string]any{
-		"what": what + ": " + strconv.Quote(hs[at].Said) + " is not in the person's contacts; which of them did they mean", "options": opts}})
+	b := obj("choose=", string(obj("options=", "["+strings.Join(opts, ",")+"]",
+		"what", what+": "+strconv.Quote(hs[at].Said)+" is not in the person's contacts; which of them did they mean")))
 	return string(b), true
 }
 
