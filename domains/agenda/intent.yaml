@@ -13,7 +13,7 @@ slots:
   due: string
   calendar: string
   list: string
-  scope: string
+  scope: {enum: [one, all]}
 guidance: |
   `summary` is what it is, in the person's words. `start` is the local date and time,
   YYYY-MM-DDTHH:MM (the date today is in the context, "now: ..."). `minutes` is how long (default
