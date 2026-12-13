@@ -199,6 +199,8 @@ func google(t *testing.T) (*httptest.Server, *[]string) {
 		case "/people/otherContacts": // people they mailed (invented, of the shapes speech recognition misheard)
 			w.Write([]byte(`{"otherContacts":[{"names":[{"displayName":"Erin Cooper"}],"emailAddresses":[{"value":"erin.cooper@example.net"}]},
 				{"emailAddresses":[{"value":"kit.ora77b@example.net"}]}]}`))
+		case "/calapi/users/me/calendarList/primary":
+			w.Write([]byte(`{"id":"nina.office@example.org","timeZone":"Europe/Bucharest","primary":true}`))
 		case "/yt/search":
 			if r.URL.Query().Get("type") == "playlist" {
 				w.Write([]byte(`{"items":[{"id":{"playlistId":"PLx"},"snippet":{"title":"Rain sounds"}}]}`))
@@ -246,6 +248,7 @@ func setup(t *testing.T) (*G, *fake, *[]string) {
 	g := New(f)
 	g.DocsURL = DocsURL
 	g.YouTubeURL, g.PhotosURL, g.PickerURL, g.PeopleURL = srv.URL+"/yt", srv.URL+"/photos", srv.URL+"/picker", srv.URL+"/people"
+	g.CalendarAPI = srv.URL + "/calapi"
 	lists := func(map[string]any) (any, error) {
 		return map[string]any{"taskLists": []any{map[string]any{"id": "L1", "title": "My Tasks"}, map[string]any{"id": "L2", "title": "Groceries"}}}, nil
 	}
@@ -463,8 +466,15 @@ func TestHerWorldIsToldWhatIsComing(t *testing.T) {
 			t.Errorf("not told %s:\n%s", want, got)
 		}
 	}
+	// her calendar's embed, to her screens only (docs/design/google-panels.md)
+	if want := `screen {"key":"google_calendar_embed","line":"https://calendar.google.com/calendar/embed?src=nina.office%40example.org&mode=WEEK&showPrint=0&showCalendars=0&showTz=0&ctz=Europe%2FBucharest"}`; !strings.Contains(got, want) {
+		t.Errorf("not told %s:\n%s", want, got)
+	}
+	if strings.Contains(got, `observe {"key":"google_calendar_embed"`) {
+		t.Error("CONTROL: the embed told her world")
+	}
 	g.Tick(t0.Add(time.Minute))
-	if len(f.told) != 4 {
+	if len(f.told) != 5 {
 		t.Errorf("told again before its period: %d", len(f.told))
 	}
 	g2 := New(&fake{t: t, files: map[string]string{}, env: map[string]string{}})

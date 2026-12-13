@@ -13,6 +13,8 @@ type G struct {
 	H Host
 	// the endpoints (tests: a fake's)
 	CalendarURL, TasksURL, GmailURL, SearchURL, DriveURL, DocsURL, YouTubeURL, PhotosURL, PickerURL, PeopleURL string
+	CalendarAPI                                                                                                string            // Google Calendar's own API: her calendar's id and zone, for its embed (EmbedURL)
+	embed                                                                                                      string            // her calendar's embed, once known
 	Calendar, List                                                                                             string            // what her tools read and write (its settings)
 	YouTubeKey                                                                                                 string            // its settings' youtube_key, else youtube.key in its data folder
 	Playlists                                                                                                  map[string]string // her own: name → id
@@ -32,7 +34,7 @@ type G struct {
 func New(h Host) *G {
 	g := &G{H: h, CalendarURL: CalendarURL, TasksURL: TasksURL, GmailURL: GmailURL,
 		SearchURL: SearchURL, DriveURL: DriveURL, DocsURL: DocsURL, YouTubeURL: "https://www.googleapis.com/youtube/v3", PhotosURL: "https://photoslibrary.googleapis.com/v1",
-		PickerURL: "https://photospicker.googleapis.com/v1", PeopleURL: PeopleURL, Calendar: "primary", List: "@default", Every: 5 * time.Minute,
+		PickerURL: "https://photospicker.googleapis.com/v1", PeopleURL: PeopleURL, CalendarAPI: CalendarAPI, Calendar: "primary", List: "@default", Every: 5 * time.Minute,
 		Playlists: map[string]string{}}
 	if c := h.Env("NINA_PLUGIN_CONFIG"); c != "" && c != "null" {
 		d := doc{h, []byte(c)}
@@ -130,7 +132,8 @@ func (g *G) Lines() [][2]string {
 	return out
 }
 
-// Push tells her world the lines.
+// Push tells her world the lines, and her screens her calendar's embed (docs/design/google-panels.md: the Agenda
+// card's Calendar; to her screens only, never her world or her voice: its address holds the account's).
 func (g *G) Push() {
 	for _, l := range g.Lines() {
 		if err := g.H.Tell("observe", obj("key", l[0], "line", l[1])); err != nil {
@@ -138,6 +141,39 @@ func (g *G) Push() {
 			return
 		}
 	}
+	if g.embed == "" {
+		u, err := g.EmbedURL()
+		if err != nil {
+			g.H.Log("her calendar's embed: " + err.Error())
+			return
+		}
+		g.embed = u
+	}
+	if err := g.H.Tell("screen", obj("key", "google_calendar_embed", "line", g.embed)); err != nil {
+		g.H.Log("her screens: " + err.Error()) // a Nina before the screen action: the card shows no calendar
+	}
+}
+
+// CalendarAPI is Google Calendar's own API (the MCP server has no calendar's id or zone for "primary").
+const CalendarAPI = "https://www.googleapis.com/calendar/v3"
+
+// EmbedURL: Google's embed of her calendar (calendar.google.com/calendar/embed): its id (the signed-in account's for
+// "primary"), a week from today, in the calendar's own zone. Google shows its events only where the screen's browser
+// is signed in to that account; the calendar is never made public for it.
+func (g *G) EmbedURL() (string, error) {
+	r, err := g.api("GET", g.CalendarAPI+"/users/me/calendarList/"+esc(or(g.Calendar, "primary")), nil)
+	if err != nil {
+		return "", err
+	}
+	id := r.s("id")
+	if id == "" {
+		return "", errors.New("Google named no calendar")
+	}
+	u := "https://calendar.google.com/calendar/embed?src=" + esc(id) + "&mode=WEEK&showPrint=0&showCalendars=0&showTz=0"
+	if tz := r.s("timeZone"); tz != "" {
+		u += "&ctz=" + esc(tz)
+	}
+	return u, nil
 }
 
 // ---- its tools: her tasks' (google_*) and hers (nina_*: her agenda, mail, screen and albums), as its process had
