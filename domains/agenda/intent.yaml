@@ -51,6 +51,10 @@ map:
   - {verb: REMOVE, atom: "cmd_remove({calendar:target})", act: agenda}
   - {verb: REMOVE, atom: "cmd_remove(my_tasks)", act: agenda}
 outcomes: {done: done, refused: refused}
+# The rules that ask the person for a slot of this card (rule: slot): her host tells her voice to call again with it when
+# the person already said it, naming the slot (nina-live core askedAgain; nina-controller, 2026-12-13: declared, never
+# read from the sentence). Checked by nina-narratives ontology/test_joint.py: each a rule of this domain, each slot this card's.
+asks: {left_repeating: scope, left_unclear: due}
 handles:
   target:
     nina_cal: {description: ["nina", "nina's calendar", "the calendar"]}
