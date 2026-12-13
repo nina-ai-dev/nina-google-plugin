@@ -133,6 +133,8 @@ callbacks:
   google_docs_find: {operation: drive.search_files, target: account, receipt: file_page}
   google_doc_read: {operation: drive.read_file_content, target: file_id, receipt: file_text}
   google_contacts_find: {operation: people_api.search_contacts, target: account, receipt: person_page}
+  nina_contacts_find: {operation: people_api.search_contacts, target: account, receipt: person_page}
+  nina_contacts_read: {operation: people_api.search_contacts, target: account, receipt: person_page}
   google_calendar_invite: {operation: calendar.update_event, target: [calendar_id, event_id], receipt: updated_event}
   google_calendar_remove: {operation: calendar.delete_event, target: [calendar_id, event_id], receipt: provider_ack}
   google_doc_write: {operation: drive.create_file, target: account, receipt: created_file}
@@ -172,4 +174,5 @@ provides:
   agenda: [appointment, entry]
   desk: [calendar, appointment, document]   # nina-narratives ontology/fields/desk.yaml: its calendars and documents
   mail: [record]              # read and drafted; never sent (publish is the person's)
+  contacts: [person]          # the person's contact book (reads only: nina_contacts_find, nina_contacts_read)
   media: [viewing, record]    # videos shown; photos kept as the household's records

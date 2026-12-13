@@ -499,6 +499,19 @@ func (g *G) tool(name string, arg, raw func(string) string, num func(string, int
 			text += "\n(not read: " + strings.Join(unread, "; ") + ")"
 		}
 		return text, nil
+	case "nina_contacts_find": // her contacts facility (nina-live app/contacts.go): the book's entries, as JSON
+		cs, unread := g.Entries(arg("words"))
+		var es []string
+		for _, c := range cs {
+			es = append(es, entryJSON(c))
+		}
+		return string(obj("entries=", "["+strings.Join(es, ",")+"]", "unread=", strs(unread))), nil
+	case "nina_contacts_read":
+		c, ok := g.Entry(arg("id"))
+		if !ok {
+			return "", errors.New("no contact of the person's with that id")
+		}
+		return string(obj("entry=", entryJSON(c))), nil
 	case "google_tasks":
 		ts, err := g.Tasks(or(arg("list"), g.List))
 		if err != nil || len(ts) == 0 {

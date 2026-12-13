@@ -1003,3 +1003,48 @@ func TestANearMissIsAChoiceOfContacts(t *testing.T) {
 		}
 	}
 }
+
+// Her contacts facility (nina-live app/contacts.go, the People card): the book's entries as JSON, each with an id of
+// its own (g-…, no address in it), the whole book by name with no words, a name's entries with words; one read by its
+// id. CONTROLS: an id it never gave reads nothing; two addresses have two ids; an address written otherwise has the
+// same one.
+func TestHerContactsFacilityReadsTheBook(t *testing.T) {
+	g, _, _ := setup(t)
+	all, err := g.Tool("nina_contacts_find", []byte(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Entries []struct{ ID, Name, Mail, Source string }
+	}
+	if err := json.Unmarshal([]byte(all), &got); err != nil {
+		t.Fatalf("%v: %s", err, all)
+	}
+	var names []string
+	ids := map[string]bool{}
+	for _, e := range got.Entries {
+		names = append(names, e.Name+" "+e.Mail)
+		if !strings.HasPrefix(e.ID, "g-") || len(e.ID) != 12 || strings.Contains(e.ID, "@") || ids[e.ID] {
+			t.Errorf("an entry's id: %+v", e)
+		}
+		ids[e.ID] = true
+	}
+	if len(got.Entries) < 5 || got.Entries[0].Name != "Ana Example" || !strings.Contains(strings.Join(names, "|"), "Erin Cooper erin.cooper@example.net") {
+		t.Errorf("the whole book by name: %v", names)
+	}
+	erin, _ := g.Tool("nina_contacts_find", []byte(`{"words":"erin"}`))
+	if strings.Count(erin, `"id"`) != 1 || !strings.Contains(erin, `"name":"Erin Cooper","mail":"erin.cooper@example.net"`) {
+		t.Errorf("a name's entries: %s", erin)
+	}
+	id := erin[strings.Index(erin, `"id":"`)+6:]
+	id = id[:strings.Index(id, `"`)]
+	if one, err := g.Tool("nina_contacts_read", []byte(`{"id":"`+id+`"}`)); err != nil || !strings.Contains(one, `"mail":"erin.cooper@example.net"`) {
+		t.Errorf("read by its id: %s %v", one, err)
+	}
+	if _, err := g.Tool("nina_contacts_read", []byte(`{"id":"g-0000000000"}`)); err == nil {
+		t.Error("CONTROL: an id it never gave read something")
+	}
+	if contactID(Contact{Address: "Erin.Cooper@Example.net"}) != id || contactID(Contact{Address: "ana@example.org"}) == id {
+		t.Error("CONTROL: an id is its address's, as the book compares them")
+	}
+}

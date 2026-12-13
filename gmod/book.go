@@ -455,3 +455,59 @@ func addressesOf(s string) []string {
 	}
 	return out
 }
+
+// contactID: a contact's id in her contacts facility (nina-live app/contacts.go): "g-" and ten hex digits of its
+// address, as the book compares addresses (no address in it).
+func contactID(c Contact) string {
+	h := uint64(14695981039346656037) // FNV-1a
+	for _, b := range []byte(canon(c.Address)) {
+		h ^= uint64(b)
+		h *= 1099511628211
+	}
+	const hex = "0123456789abcdef"
+	out := []byte("g-")
+	for k := 0; k < 10; k++ {
+		out = append(out, hex[(h>>(60-4*uint(k)))&15])
+	}
+	return string(out)
+}
+
+// Entries: the book's entries the words answer (Find's), or with no words the whole book by name (at most 500).
+func (g *G) Entries(words string) ([]Contact, []string) {
+	if strings.TrimSpace(words) != "" {
+		return g.Find(words)
+	}
+	book, unread := g.Book()
+	out := append([]Contact(nil), book...)
+	sort.SliceStable(out, func(x, y int) bool {
+		a, b := strings.ToLower(firstOr(out[x].Name, out[x].Address)), strings.ToLower(firstOr(out[y].Name, out[y].Address))
+		return a < b
+	})
+	if len(out) > 500 {
+		out = out[:500]
+	}
+	return out, unread
+}
+
+// Entry: the book's entry by its id (contactID).
+func (g *G) Entry(id string) (Contact, bool) {
+	book, _ := g.Book()
+	for _, c := range book {
+		if contactID(c) == id {
+			return c, true
+		}
+	}
+	return Contact{}, false
+}
+
+// entryJSON: an entry as her contacts facility reads it.
+func entryJSON(c Contact) string {
+	return string(obj("id", contactID(c), "name", c.Name, "mail", c.Address, "source", c.Source))
+}
+
+func firstOr(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}

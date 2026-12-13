@@ -4,7 +4,7 @@
 name: google-services
 kind: full
 category: services/google
-version: 0.17.0
+version: 0.18.0
 line: "Google: one search across your Gmail, Drive, Calendar and Chat; her Calendar, Tasks and Gmail (through Google's MCP servers), YouTube on her screen, photos into her albums"
 domains: [agenda]               # domains/<pkg>; images in domains/images.golden
 composed_in: [devices, workspaces/live/domains]   # nina-narratives
@@ -76,6 +76,12 @@ module:                         # a WASM module in Nina's own process, on her co
     - name: google_search
       description: "Search everything of the person's at once: Gmail, Drive, Calendar and Chat (Google's Workspace search). First when the person asks where or what something was and names no one place; then her mail tool to read a mail's thread."
       input_schema: {"properties": {"query": {"description": "the words, as the person would search (\"photography walks in june\")", "type": "string"}}, "required": ["query"], "type": "object"}
+    - name: nina_contacts_find
+      description: "Her contacts facility's (nina-live): the person's contact book's entries the words answer (a name, an address as heard), or with no words all of them by name, as JSON: id (g-…), name, mail, source."
+      input_schema: {"properties": {"words": {"description": "a name, or an address as heard; none: the whole book", "type": "string"}}, "required": [], "type": "object"}
+    - name: nina_contacts_read
+      description: "Her contacts facility's (nina-live): one entry of the person's contact book by its id (g-…), as JSON."
+      input_schema: {"properties": {"id": {"description": "the entry's id", "type": "string"}}, "required": ["id"], "type": "object"}
     - name: nina_mail_search
       description: "The person's Gmail: the threads a Gmail search finds (Gmail's syntax, e.g. \"is:unread in:inbox\", \"from:anna newer_than:7d\"; default the inbox), newest first: who, subject, when, a line of it, the thread's id."
       input_schema: {"properties": {"n": {"description": "how many (default 10, at most 25)", "type": "string"}, "query": {"description": "a Gmail search (default in:inbox)", "type": "string"}}, "required": [], "type": "object"}
@@ -130,6 +136,7 @@ provides:                       # Nina's skills it provides (nina-narratives met
     handles: {nina_cal: primary, person_cal: primary, my_tasks: "@default", shopping: "Shopping list"}
   media: [videos, photos]       # her screen's videos, her albums' picker (nina_videos_*, nina_photos_*)
   mail: [read, draft]           # her mail tool (nina_mail_*): search, read, draft; never sent (the person sends)
+  contacts: [find, read]        # her contacts facility (nina_contacts_*): the person's book, by words or by id
 binding: binding/                # its Go part (package binding: it registers google-services; the deployment's binary
                                 #   links it: nina-ha-integration cmd/nina, the tablet's mobile/); google/ Google's APIs,
                                 #   youtube/, cmd/nina-google-auth and cmd/nina-photos (moved from nina-live, 2026-11-28)
