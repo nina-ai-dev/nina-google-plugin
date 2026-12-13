@@ -889,11 +889,11 @@ func TestAnAddressHeardIsCheckedAgainstTheBook(t *testing.T) {
 	for _, c := range []struct{ name, args, want string }{
 		// misheard: a dot dropped and a sound-alike ("erin" heard "aaron"); a dot dropped and a letter put in
 		{"google_calendar_invite", `{"event":"dentist","emails":"aaroncooper@example.net"}`,
-			`no one invited: "aaroncooper@example.net" is not in the person's contacts. Did they mean Erin Cooper, erin.cooper@example.net? Ask the person`},
+			`{"choose":{"options":[{"id":"g-`},
 		{"google_calendar_invite", `{"event":"dentist","emails":"kitoraf77b@example.net"}`,
-			`no one invited: "kitoraf77b@example.net" is not in the person's contacts. Did they mean kit.ora77b@example.net?`},
-		{"nina_mail_draft", `{"to":"aaroncooper@example.net","body":"Hi"}`, `not drafted: "aaroncooper@example.net" is not in the person's contacts. Did they mean Erin Cooper`},
-		{"google_doc_share", `{"id":"n1","email":"kitoraf77b@example.net"}`, `not shared: "kitoraf77b@example.net" is not in the person's contacts. Did they mean kit.ora77b@example.net?`},
+			`{"choose":{"options":[{"id":"g-`},
+		{"nina_mail_draft", `{"to":"aaroncooper@example.net","body":"Hi"}`, `{"choose":{"options":[{"id":"g-`},
+		{"google_doc_share", `{"id":"n1","email":"kitoraf77b@example.net"}`, `{"choose":{"options":[{"id":"g-`},
 		// unknown: refused, a yes or not
 		{"google_calendar_invite", `{"event":"dentist","emails":"zed.quinn@example.net"}`,
 			"no one invited: zed.quinn@example.net isn't in your contacts, so I won't send to it. Add them to your Google contacts first. Nothing was sent."},
@@ -925,7 +925,7 @@ func TestAnAddressHeardIsCheckedAgainstTheBook(t *testing.T) {
 		if !strings.HasPrefix(got, c.want) {
 			t.Errorf("%s %s:\n got %q\nwant %q", c.name, c.args, got, c.want)
 		}
-		if strings.Contains(c.args, "zed.quinn") && strings.Contains(got, "Did they mean") {
+		if strings.Contains(c.args, "zed.quinn") && (strings.Contains(got, "Did they mean") || strings.Contains(got, `"choose"`)) {
 			t.Errorf("CONTROL: %s: an address far from every entry snapped to one: %q", c.args, got)
 		}
 	}
@@ -948,5 +948,58 @@ func TestAnAddressHeardIsCheckedAgainstTheBook(t *testing.T) {
 	}
 	if strings.Contains(calls, "share_file ") {
 		t.Errorf("CONTROL: a share went to an address not in the book:\n%s", calls)
+	}
+}
+
+// A near miss is the person's to choose (nina-live core/which.go: a card on her screens): the tool answers choose, an
+// option for each contact it could be, whose args are the call's address list with that contact's address put in;
+// the call made again with them goes. Two near misses: one card, then the next. CONTROLS: with an address the book
+// does not know among them nothing is offered (refused in words); the choose names no address outside the book.
+func TestANearMissIsAChoiceOfContacts(t *testing.T) {
+	g, f, _ := setup(t)
+	got, err := g.Tool("google_calendar_invite", []byte(`{"event":"holiday","emails":"ana@example.org, aaroncooper@example.net"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c struct {
+		Choose struct {
+			What    string
+			Options []struct {
+				ID, Label, Detail string
+				Args              map[string]string
+			}
+		}
+	}
+	if json.Unmarshal([]byte(got), &c) != nil || len(c.Choose.Options) != 1 || !strings.Contains(c.Choose.What, `"aaroncooper@example.net"`) {
+		t.Fatalf("the choice: %q", got)
+	}
+	o := c.Choose.Options[0]
+	if o.Label != "Erin Cooper" || o.Detail != "erin.cooper@example.net" || !strings.HasPrefix(o.ID, "g-") ||
+		o.Args["emails"] != "ana@example.org, erin.cooper@example.net" {
+		t.Fatalf("the option: %+v", o)
+	}
+	again, _ := json.Marshal(map[string]string{"event": "holiday", "emails": o.Args["emails"]})
+	if got, err := g.Tool("google_calendar_invite", again); err != nil || !strings.HasPrefix(got, "invited to Holiday (2026-12-08): ana@example.org, erin.cooper@example.net") {
+		t.Fatalf("the call again: %q %v", got, err)
+	}
+	got, _ = g.Tool("google_calendar_invite", []byte(`{"event":"holiday","emails":"aaroncooper@example.net, kitoraf77b@example.net"}`))
+	json.Unmarshal([]byte(got), &c)
+	if len(c.Choose.Options) != 1 || c.Choose.Options[0].Args["emails"] != "erin.cooper@example.net, kitoraf77b@example.net" {
+		t.Fatalf("two near misses, the first card: %q", got)
+	}
+	again, _ = json.Marshal(map[string]string{"event": "holiday", "emails": c.Choose.Options[0].Args["emails"]})
+	got, _ = g.Tool("google_calendar_invite", again)
+	json.Unmarshal([]byte(got), &c)
+	if len(c.Choose.Options) != 1 || c.Choose.Options[0].Args["emails"] != "erin.cooper@example.net, kit.ora77b@example.net" {
+		t.Fatalf("two near misses, the next card: %q", got)
+	}
+	if got, _ := g.Tool("google_calendar_invite", []byte(`{"event":"holiday","emails":"aaroncooper@example.net, zed.quinn@example.net"}`)); strings.Contains(got, `"choose"`) ||
+		!strings.Contains(got, "zed.quinn@example.net isn't in your contacts") {
+		t.Errorf("CONTROL: an unknown among them: %q", got)
+	}
+	for _, line := range f.calls {
+		if strings.Contains(line, "aaroncooper") || strings.Contains(line, "kitoraf77b") || strings.Contains(line, "zed.quinn") {
+			t.Errorf("CONTROL: reached Google: %s", line)
+		}
 	}
 }

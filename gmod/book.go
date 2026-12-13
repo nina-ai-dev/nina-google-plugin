@@ -1,6 +1,9 @@
 package gmod
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"sort"
 	"strconv"
 	"strings"
@@ -10,7 +13,8 @@ import (
 // The person's contact book, and the check every address she sends to passes (the user, 2026-12-13: "contact books,
 // with query and verification"; an invite went to two addresses speech recognition had misheard, 2 and 4 characters
 // off, possibly real people). An address heard is used only when it is one of the book's; one close to an entry is
-// asked as "did you mean", and nothing is sent (their yes means the book's entry); one the book does not know is
+// the person's to choose among the entries it could be (choose: a card on her screens; on a host without one, asked
+// as "did you mean"), and nothing is sent until they do; one the book does not know is
 // refused, whatever anyone says: "If the address is not in her address book, she doesn't send it" (the user,
 // 2026-12-13). The person adds it to their Google contacts first.
 //
@@ -390,6 +394,51 @@ func verdict(hs []Heard) (use []string, no string) {
 		return nil, strings.Join(say, " ") + " Nothing was sent."
 	}
 	return use, ""
+}
+
+// choose: an address close to contacts, with no address the book does not know among them, as the person's choice
+// (nina-live core/which.go: a card on her screens; the user, 2026-12-13): each contact it could be an option, whose
+// args are the call's address list (arg) with that address put in. Her host calls the tool again with the one chosen;
+// one still close after it is the next card. False: nothing to choose (all known, or one unknown: refused in words).
+func choose(hs []Heard, arg, what string) (string, bool) {
+	at := -1
+	for i, h := range hs {
+		if h.Known == nil && len(h.Meant) == 0 {
+			return "", false // not in the book: refused, never offered
+		}
+		if at < 0 && h.Known == nil {
+			at = i
+		}
+	}
+	if at < 0 {
+		return "", false
+	}
+	type option struct {
+		ID     string            `json:"id"`
+		Label  string            `json:"label"`
+		Detail string            `json:"detail"`
+		Args   map[string]string `json:"args"`
+	}
+	var opts []option
+	for _, c := range hs[at].Meant {
+		list := make([]string, len(hs))
+		for i, h := range hs {
+			switch {
+			case i == at:
+				list[i] = c.Address
+			case h.Known != nil:
+				list[i] = h.Known.Address
+			default:
+				list[i] = h.Said
+			}
+		}
+		sum := sha256.Sum256([]byte(canon(c.Address)))
+		opts = append(opts, option{ID: "g-" + hex.EncodeToString(sum[:4]), Label: or(c.Name, c.Address), Detail: c.Address,
+			Args: map[string]string{arg: strings.Join(list, ", ")}})
+	}
+	b, _ := json.Marshal(map[string]any{"choose": map[string]any{
+		"what": what + ": " + strconv.Quote(hs[at].Said) + " is not in the person's contacts; which of them did they mean", "options": opts}})
+	return string(b), true
 }
 
 // addressesOf: the addresses in a list said with commas or semicolons (spoken ones keep their spaces until normAddr).

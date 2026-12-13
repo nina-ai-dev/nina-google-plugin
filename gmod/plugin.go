@@ -379,7 +379,11 @@ func (g *G) tool(name string, arg, raw func(string) string, num func(string, int
 		if err := addresses(said); err != nil {
 			return "", err
 		}
-		emails, no := verdict(g.Check(said))
+		hs := g.Check(said)
+		if c, ok := choose(hs, "emails", "whom to invite"); ok { // close to contacts: the person chooses (a card)
+			return c, nil
+		}
+		emails, no := verdict(hs)
 		if no != "" { // a "did you mean", or not in the book: said before anything is found or sent
 			return "no one invited: " + no, nil
 		}
@@ -462,7 +466,11 @@ func (g *G) tool(name string, arg, raw func(string) string, num func(string, int
 		if err := addresses([]string{email}); err != nil {
 			return "", err
 		}
-		use, no := verdict(g.Check([]string{email}))
+		hs := g.Check([]string{email})
+		if c, ok := choose(hs, "email", "whom to share it with"); ok {
+			return c, nil
+		}
+		use, no := verdict(hs)
 		if no != "" {
 			return "not shared: " + no, nil
 		}
@@ -592,7 +600,11 @@ func (g *G) tool(name string, arg, raw func(string) string, num func(string, int
 		if err := addresses(said); err != nil {
 			return "", err
 		}
-		to, no := verdict(g.Check(said))
+		hs := g.Check(said)
+		if c, ok := choose(hs, "to", "whom the mail is for"); ok {
+			return c, nil
+		}
+		to, no := verdict(hs)
 		if no != "" {
 			return "not drafted: " + no, nil
 		}
