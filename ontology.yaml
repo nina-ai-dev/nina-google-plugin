@@ -132,6 +132,7 @@ callbacks:
   google_free_time: {operation: calendar.suggest_time, target: account, receipt: time_slots}
   google_docs_find: {operation: drive.search_files, target: account, receipt: file_page}
   google_doc_read: {operation: drive.read_file_content, target: file_id, receipt: file_text}
+  google_contacts_find: {operation: people_api.search_contacts, target: account, receipt: person_page}
   google_calendar_invite: {operation: calendar.update_event, target: [calendar_id, event_id], receipt: updated_event}
   google_calendar_remove: {operation: calendar.delete_event, target: [calendar_id, event_id], receipt: provider_ack}
   google_doc_write: {operation: drive.create_file, target: account, receipt: created_file}
@@ -155,6 +156,7 @@ tools:
   google_free_time: {read: appointment}
   google_docs_find: {read: document}
   google_doc_read: {read: document}
+  google_contacts_find: {read: person}                       # the person's contact book: every address she sends to is one of it
   google_calendar_invite: {deed: invite, class: person}     # the desk's invite (mild): people added to an event
   google_calendar_remove: {deed: remove, class: appointment}   # lasting: one of her own events off the calendar (never the person's)
   google_doc_write: {deed: add, class: record}              # write_document

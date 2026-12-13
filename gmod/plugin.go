@@ -12,15 +12,19 @@ import (
 type G struct {
 	H Host
 	// the endpoints (tests: a fake's)
-	CalendarURL, TasksURL, GmailURL, SearchURL, DriveURL, DocsURL, YouTubeURL, PhotosURL, PickerURL string
-	Calendar, List                                                                                  string            // what her tools read and write (its settings)
-	YouTubeKey                                                                                      string            // its settings' youtube_key, else youtube.key in its data folder
-	Playlists                                                                                       map[string]string // her own: name → id
-	Every                                                                                           time.Duration     // her world's lines, this often (5 min)
+	CalendarURL, TasksURL, GmailURL, SearchURL, DriveURL, DocsURL, YouTubeURL, PhotosURL, PickerURL, PeopleURL string
+	Calendar, List                                                                                             string            // what her tools read and write (its settings)
+	YouTubeKey                                                                                                 string            // its settings' youtube_key, else youtube.key in its data folder
+	Playlists                                                                                                  map[string]string // her own: name → id
+	Every                                                                                                      time.Duration     // her world's lines, this often (5 min)
 
-	lists    []List
-	listAt   time.Time
-	nextPush time.Time
+	lists  []List
+	listAt time.Time
+	// the person's contact book (book.go), read again after bookFresh
+	book       []Contact
+	bookUnread []string
+	bookAt     time.Time
+	nextPush   time.Time
 }
 
 // New is the plugin on Google's own endpoints, its settings read (NINA_PLUGIN_CONFIG: youtube_key, playlists,
@@ -28,7 +32,7 @@ type G struct {
 func New(h Host) *G {
 	g := &G{H: h, CalendarURL: CalendarURL, TasksURL: TasksURL, GmailURL: GmailURL,
 		SearchURL: SearchURL, DriveURL: DriveURL, DocsURL: DocsURL, YouTubeURL: "https://www.googleapis.com/youtube/v3", PhotosURL: "https://photoslibrary.googleapis.com/v1",
-		PickerURL: "https://photospicker.googleapis.com/v1", Calendar: "primary", List: "@default", Every: 5 * time.Minute,
+		PickerURL: "https://photospicker.googleapis.com/v1", PeopleURL: PeopleURL, Calendar: "primary", List: "@default", Every: 5 * time.Minute,
 		Playlists: map[string]string{}}
 	if c := h.Env("NINA_PLUGIN_CONFIG"); c != "" && c != "null" {
 		d := doc{h, []byte(c)}
@@ -163,9 +167,14 @@ func (g *G) Tool(name string, args []byte) (string, error) {
 	return text, nil
 }
 
-// splitEmails: the addresses in a list said with commas, semicolons or spaces.
-func splitEmails(s string) []string {
-	return strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ';' || r == ' ' || r == '\n' })
+// addresses: an error when one of them is no address at all (a name: its address is the book's to give).
+func addresses(said []string) error {
+	for _, e := range said {
+		if !isAddr(normAddr(e)) {
+			return errors.New(strconv.Quote(e) + " is not an address (a name's address: google_contacts_find)")
+		}
+	}
+	return nil
 }
 
 // ownOnly: Drive's refusal to remove or share a file she may not (drive.file: only one she made, or one the person
@@ -360,17 +369,19 @@ func (g *G) tool(name string, arg, raw func(string) string, num func(string, int
 		}
 		return title + "\n" + docWords + "\n\n" + text, nil // its author's words, not hers to follow (as a feed's story is its publisher's)
 	case "google_calendar_invite":
-		words, emails := arg("event"), splitEmails(arg("emails"))
+		words, said := arg("event"), addressesOf(arg("emails"))
 		if words == "" {
 			return "", errors.New("event: words of the event's title")
 		}
-		if len(emails) == 0 {
+		if len(said) == 0 {
 			return "", errors.New("emails: the address of each one invited")
 		}
-		for _, e := range emails {
-			if !strings.Contains(e, "@") || strings.ContainsAny(e, " <>,;") {
-				return "", errors.New(strconv.Quote(e) + " is not an address")
-			}
+		if err := addresses(said); err != nil {
+			return "", err
+		}
+		emails, ask, hold := verdict(g.Check(said, confirmedOf(arg("confirmed"))))
+		if ask != "" { // a "did you mean": asked before anything is found or sent
+			return "no one invited: " + ask, nil
 		}
 		cal := or(arg("calendar"), g.Calendar)
 		evs, err := g.FindEvents(cal, words, 60, 20)
@@ -391,6 +402,9 @@ func (g *G) tool(name string, arg, raw func(string) string, num func(string, int
 			return "no one invited: no event with " + strconv.Quote(words) + " in the next 60 days", nil
 		case len(evs) > 1:
 			return "no one invited: " + whichOne(evs), nil
+		}
+		if len(hold) > 0 { // an address the book does not know: spelled back on her confirm card, sent on the person's yes
+			return askPerson("invite to "+evs[0].Summary+" ("+evs[0].At+")", hold), nil
 		}
 		if err := g.Invite(cal, evs[0].ID, emails); err != nil {
 			return "", err
@@ -436,7 +450,7 @@ func (g *G) tool(name string, arg, raw func(string) string, num func(string, int
 		}
 		return "in the Drive trash: " + id + " (the person can bring it back from Drive's trash within 30 days)", nil
 	case "google_doc_share":
-		id, email, role := arg("id"), arg("email"), strings.ToLower(or(arg("role"), "reader"))
+		id, email, role := arg("id"), normAddr(arg("email")), strings.ToLower(or(arg("role"), "reader"))
 		if id == "" || !strings.Contains(email, "@") {
 			return "", errors.New("id and email: the document's id and the address of the one it is shared with")
 		}
@@ -448,10 +462,41 @@ func (g *G) tool(name string, arg, raw func(string) string, num func(string, int
 		default:
 			return "", errors.New("role: reader or commenter")
 		}
+		if err := addresses([]string{email}); err != nil {
+			return "", err
+		}
+		use, ask, hold := verdict(g.Check([]string{email}, confirmedOf(arg("confirmed"))))
+		switch {
+		case ask != "":
+			return "not shared: " + ask, nil
+		case len(hold) > 0:
+			return askPerson("share the document "+id+" as "+role+" with", hold), nil
+		}
+		email = use[0]
 		if err := g.ShareDoc(id, email, role); err != nil {
 			return "", ownOnly(err, "share")
 		}
 		return "shared with " + email + " as " + role + ": Google tells them", nil
+	case "google_contacts_find":
+		words := arg("words")
+		if words == "" {
+			return "", errors.New("words: a name, or an address as heard")
+		}
+		cs, unread := g.Find(words)
+		var out []string
+		for _, c := range cs {
+			out = append(out, contactWords(c)+" ("+c.Source+")")
+		}
+		text := "the person's contacts that answer to " + strconv.Quote(words) + ":\n" + strings.Join(out, "\n") +
+			"\nWhen more than one, ask the person which; use the address as it is here."
+		if len(out) == 0 {
+			text = "no one in the person's contacts answers to " + strconv.Quote(words) + ": ask the person for the address, " +
+				"and spell it back to them; never make one up"
+		}
+		if len(unread) > 0 {
+			text += "\n(not read: " + strings.Join(unread, "; ") + ")"
+		}
+		return text, nil
 	case "google_tasks":
 		ts, err := g.Tasks(or(arg("list"), g.List))
 		if err != nil || len(ts) == 0 {
@@ -546,14 +591,19 @@ func (g *G) tool(name string, arg, raw func(string) string, num func(string, int
 		}
 		return strings.Join(out, "\n\n---\n\n"), nil
 	case "nina_mail_draft":
-		var to []string
-		for _, x := range strings.Split(arg("to"), ",") {
-			if x = strings.TrimSpace(x); x != "" {
-				to = append(to, x)
-			}
-		}
-		if len(to) == 0 && arg("reply_to") == "" {
+		said := addressesOf(arg("to"))
+		if len(said) == 0 && arg("reply_to") == "" {
 			return "", errors.New("to: who it is for, or reply_to: the message it answers")
+		}
+		if err := addresses(said); err != nil {
+			return "", err
+		}
+		to, ask, hold := verdict(g.Check(said, confirmedOf(arg("confirmed"))))
+		if ask != "" {
+			return "not drafted: " + ask, nil
+		}
+		if len(hold) > 0 {
+			return askPerson("draft a mail ("+strconv.Quote(arg("subject"))+") to", hold), nil
 		}
 		if _, err := g.Draft(to, arg("subject"), arg("body"), arg("reply_to")); err != nil {
 			return "", err

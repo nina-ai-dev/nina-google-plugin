@@ -191,6 +191,14 @@ func google(t *testing.T) (*httptest.Server, *[]string) {
 			return
 		}
 		switch r.URL.Path {
+		case "/people/people/me/connections": // the person's contacts (invented)
+			w.Write([]byte(`{"connections":[{"names":[{"displayName":"Ana Example"}],"emailAddresses":[{"value":"ana@example.org"}]},
+				{"names":[{"displayName":"Bo Example"}],"emailAddresses":[{"value":"Bo@Example.org"}]},
+				{"names":[{"displayName":"The Team"}],"emailAddresses":[{"value":"team@example.org"}]},
+				{"names":[{"displayName":"Pat Rivers"}],"emailAddresses":[{"value":"pat.rivers@gmail.com"}]}],"nextPageToken":"p2"}`))
+		case "/people/otherContacts": // people they mailed (invented, of the shapes speech recognition misheard)
+			w.Write([]byte(`{"otherContacts":[{"names":[{"displayName":"Erin Cooper"}],"emailAddresses":[{"value":"erin.cooper@example.net"}]},
+				{"emailAddresses":[{"value":"kit.ora77b@example.net"}]}]}`))
 		case "/yt/search":
 			if r.URL.Query().Get("type") == "playlist" {
 				w.Write([]byte(`{"items":[{"id":{"playlistId":"PLx"},"snippet":{"title":"Rain sounds"}}]}`))
@@ -237,7 +245,7 @@ func setup(t *testing.T) (*G, *fake, *[]string) {
 		now: time.Date(2026, 12, 5, 16, 30, 0, 0, time.FixedZone("", 2*3600)), tools: map[string]func(map[string]any) (any, error){}}
 	g := New(f)
 	g.DocsURL = DocsURL
-	g.YouTubeURL, g.PhotosURL, g.PickerURL = srv.URL+"/yt", srv.URL+"/photos", srv.URL+"/picker"
+	g.YouTubeURL, g.PhotosURL, g.PickerURL, g.PeopleURL = srv.URL+"/yt", srv.URL+"/photos", srv.URL+"/picker", srv.URL+"/people"
 	lists := func(map[string]any) (any, error) {
 		return map[string]any{"taskLists": []any{map[string]any{"id": "L1", "title": "My Tasks"}, map[string]any{"id": "L2", "title": "Groceries"}}}, nil
 	}
@@ -864,5 +872,75 @@ func TestRemovingHerEventAsGoogleAnswersIt(t *testing.T) {
 	want := "y1_20261215 y1 r1 g1 n1 s1 late y1_20261208 y1"
 	if strings.Join(deleted, " ") != want {
 		t.Errorf("deleted %q\nwant    %q (CONTROLS: the ask about a series, the event with a guest and the read-only calendar delete nothing)", strings.Join(deleted, " "), want)
+	}
+}
+
+// TestAnAddressHeardIsCheckedAgainstTheBook: every address she invites, drafts to or shares with is the person's
+// contact book's (nina-controller and the user, 2026-12-13: an invite went to two addresses speech recognition had
+// misheard, a dot dropped and a sound-alike, 2 and 4 characters off). Invented addresses of the same shapes. One the
+// book has, however written or said, goes as the book has it; one close to an entry is asked as "did you mean", with
+// no call to Google at all; one the book does not know is held for the person's yes on her confirm card, spelled out,
+// and goes only with it (confirmed: her host's, on that yes). CONTROLS: an address far from every entry, or close but
+// on another domain, is never snapped to one; nothing misheard reaches update_event, create_draft or share_file.
+func TestAnAddressHeardIsCheckedAgainstTheBook(t *testing.T) {
+	g, f, _ := setup(t)
+	f.tools[GmailURL+" create_draft"] = func(map[string]any) (any, error) { return map[string]any{"id": "dr1"}, nil }
+	for _, c := range []struct{ name, args, want string }{
+		// misheard: a dot dropped and a sound-alike ("erin" heard "aaron"); a dot dropped and a letter put in
+		{"google_calendar_invite", `{"event":"dentist","emails":"aaroncooper@example.net"}`,
+			`no one invited: "aaroncooper@example.net" is not in the person's contacts. Did they mean Erin Cooper, erin.cooper@example.net? Ask the person`},
+		{"google_calendar_invite", `{"event":"dentist","emails":"kitoraf77b@example.net"}`,
+			`no one invited: "kitoraf77b@example.net" is not in the person's contacts. Did they mean kit.ora77b@example.net?`},
+		{"nina_mail_draft", `{"to":"aaroncooper@example.net","body":"Hi"}`, `not drafted: "aaroncooper@example.net" is not in the person's contacts. Did they mean Erin Cooper`},
+		{"google_doc_share", `{"id":"n1","email":"kitoraf77b@example.net"}`, `not shared: "kitoraf77b@example.net" is not in the person's contacts. Did they mean kit.ora77b@example.net?`},
+		// unknown: held for the person's yes, spelled
+		{"google_calendar_invite", `{"event":"dentist","emails":"zed.quinn@example.net"}`,
+			`{"ask_person":{"what":"invite to Dentist (2026-12-07 10:00): zed.quinn@example.net (spelled: z e d dot q u i n n, at example dot net), an address not in the person's contacts","confirm":"zed.quinn@example.net"}}`},
+		{"google_calendar_invite", `{"event":"dentist","emails":"erin.cooper@other.net"}`, `{"ask_person":{"what":"invite to Dentist (2026-12-07 10:00): erin.cooper@other.net`},
+		{"nina_mail_draft", `{"to":"zed.quinn@example.net","subject":"Tea","body":"Hi"}`, `{"ask_person":{"what":"draft a mail (\"Tea\") to: zed.quinn@example.net (spelled`},
+		{"google_doc_share", `{"id":"n1","email":"zed.quinn@example.net"}`, `{"ask_person":{"what":"share the document n1 as reader with: zed.quinn@example.net`},
+		// the person's yes (her host's confirmed): it goes
+		{"google_calendar_invite", `{"event":"holiday","emails":"zed.quinn@example.net","confirmed":"zed.quinn@example.net"}`, "invited to Holiday (2026-12-08): zed.quinn@example.net"},
+		// the book's own, however written or said: as the book has it
+		{"google_calendar_invite", `{"event":"holiday","emails":"BO@example.org"}`, "invited to Holiday (2026-12-08): bo@example.org"},
+		{"google_calendar_invite", `{"event":"holiday","emails":"ana at example dot org"}`, "invited to Holiday (2026-12-08): ana@example.org"},
+		{"google_calendar_invite", `{"event":"holiday","emails":"patrivers@googlemail.com"}`, "invited to Holiday (2026-12-08): pat.rivers@gmail.com"},
+		{"nina_mail_draft", `{"to":"Erin.Cooper@example.net","body":"Hi"}`, "drafted in Gmail"},
+		// her book read
+		{"google_contacts_find", `{"words":"erin"}`, "the person's contacts that answer to \"erin\":\nErin Cooper, erin.cooper@example.net (other contacts)"},
+		{"google_contacts_find", `{"words":"aaroncooper@example.net"}`, "the person's contacts that answer to \"aaroncooper@example.net\":\nErin Cooper, erin.cooper@example.net"},
+		{"google_contacts_find", `{"words":"pat"}`, "the person's contacts that answer to \"pat\":\nPat Rivers, pat.rivers@gmail.com (contacts)"},
+		{"google_contacts_find", `{"words":"Zed"}`, `no one in the person's contacts answers to "Zed": ask the person for the address`},
+	} {
+		got, err := g.Tool(c.name, []byte(c.args))
+		if err != nil {
+			got = "error: " + err.Error()
+		}
+		if !strings.HasPrefix(got, c.want) {
+			t.Errorf("%s %s:\n got %q\nwant %q", c.name, c.args, got, c.want)
+		}
+		if strings.Contains(c.args, "zed.quinn") && strings.Contains(got, "Did they mean") {
+			t.Errorf("CONTROL: %s: an address far from every entry snapped to one: %q", c.args, got)
+		}
+	}
+	calls := strings.Join(f.calls, "\n")
+	for _, line := range f.calls {
+		for _, bad := range []string{"aaroncooper", "kitoraf77b", "other.net"} {
+			if strings.Contains(line, bad) {
+				t.Errorf("CONTROL: a misheard address reached Google: %s", line)
+			}
+		}
+		if strings.Contains(line, "zed.quinn") && !strings.Contains(line, `"eventId":"e2"`) {
+			t.Errorf("CONTROL: an unknown address went without the person's yes: %s", line)
+		}
+	}
+	if n := strings.Count(calls, "update_event "); n != 4 {
+		t.Errorf("%d invitations, want 4 (the confirmed one, three of the book):\n%s", n, calls)
+	}
+	if n := strings.Count(calls, "create_draft "); n != 1 {
+		t.Errorf("%d drafts, want 1:\n%s", n, calls)
+	}
+	if strings.Contains(calls, "share_file ") {
+		t.Errorf("CONTROL: a share went without the book or a yes:\n%s", calls)
 	}
 }
