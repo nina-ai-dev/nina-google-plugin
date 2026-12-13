@@ -928,7 +928,11 @@ func TestAnAddressHeardIsCheckedAgainstTheBook(t *testing.T) {
 		{"google_contacts_find", `{"words":"aaroncooper@example.net"}`, "\"aaroncooper@example.net\" is not an address in the person's contacts, as it is. Do not pick a contact"},
 		{"google_contacts_find", `{"words":"erin.cooper@example.net"}`, "the person's contacts that answer to \"erin.cooper@example.net\":\nErin Cooper, erin.cooper@example.net"},
 		{"google_contacts_find", `{"words":"pat"}`, "the person's contacts that answer to \"pat\":\nPat Rivers, pat.rivers@gmail.com (contacts)"},
-		{"google_contacts_find", `{"words":"Zed"}`, `no one in the person's contacts answers to "Zed": she sends to no one outside them`},
+		// no one: for mail, invitations and shares only; a WhatsApp message is chat_send's (Pascal, 2026-12-13: the old
+		// words read as all her sending, and a task gave up a message to one of her WhatsApp groups)
+		{"google_contacts_find", `{"words":"Zed"}`, `no one in the person's Google contacts answers to "Zed": mail, calendar invitations and shares go to no one outside them (the person adds them to their Google contacts first). A WhatsApp message is not this book's: chat_send finds`},
+		// a name misheard: the close ones, to confirm (CONTROL: "Zed", close to no name, offers none)
+		{"google_contacts_find", `{"words":"Erin Kuper"}`, "no one in the person's contacts answers to \"Erin Kuper\" as said; close to it:\nErin Cooper, erin.cooper@example.net (other contacts)\nAsk the person whether they mean one"},
 	} {
 		got, err := g.Tool(c.name, []byte(c.args))
 		if err != nil {

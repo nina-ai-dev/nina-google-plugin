@@ -324,6 +324,62 @@ func (g *G) Find(words string) ([]Contact, []string) {
 	return out, unread
 }
 
+// MaxNear: at most this many close names offered
+const MaxNear = 3
+
+// Near: the book's entries with a name close to words that no name answers (Find has none): the whole name's letters
+// at most max(2, a third of them) apart, or alike in sound (sound: at most one apart, three or more about as long).
+// For the person to confirm, never to use as they are; the closest first.
+func (g *G) Near(words string) []Contact {
+	book, _ := g.Book()
+	q := nameKey(words)
+	if len(q) < 3 {
+		return nil
+	}
+	type scored struct {
+		c    Contact
+		s, d int
+	}
+	var hits []scored
+	for _, c := range book {
+		k := nameKey(c.Name)
+		if k == "" {
+			continue
+		}
+		d := edits(q, k)
+		sq, sk := sound(q), sound(k)
+		s := edits(sq, sk)
+		if d <= max(2, len(k)/3) || len(sk) >= 3 && s <= 1 && len(sq)-len(sk) <= 1 && len(sk)-len(sq) <= 1 {
+			hits = append(hits, scored{c, s, d})
+		}
+	}
+	sort.SliceStable(hits, func(i, j int) bool {
+		if hits[i].s != hits[j].s {
+			return hits[i].s < hits[j].s
+		}
+		return hits[i].d < hits[j].d
+	})
+	var out []Contact
+	for _, h := range hits {
+		if len(out) == MaxNear {
+			break
+		}
+		out = append(out, h.c)
+	}
+	return out
+}
+
+// nameKey: a name's letters and digits, lower case ("Pero Theia": perotheia)
+func nameKey(s string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(s) {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
 // nameMatch: every word of q is one of the contact's name words (or its address's local part's), its start, or a
 // letter off a word of five or more; the score: how many were not exact.
 func nameMatch(q string, c Contact) (int, bool) {

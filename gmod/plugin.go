@@ -541,9 +541,22 @@ func (g *G) tool(name string, arg, raw func(string) string, num func(string, int
 		}
 		text := "the person's contacts that answer to " + strconv.Quote(words) + ":\n" + strings.Join(out, "\n") +
 			"\nWhen more than one, ask the person which; use the address as it is here."
-		if len(out) == 0 {
-			text = "no one in the person's contacts answers to " + strconv.Quote(words) + ": she sends to no one outside them; " +
-				"the person adds them to their Google contacts first. Never make an address up"
+		if len(out) == 0 && !addressLike(words) { // a name misheard (Pascal, 2026-12-13: "Parul Taiya"): the names close to it, for the person to confirm
+			var near []string
+			for _, c := range g.Near(words) {
+				near = append(near, contactWords(c)+" ("+c.Source+")")
+			}
+			if len(near) > 0 {
+				text = "no one in the person's contacts answers to " + strconv.Quote(words) + " as said; close to it:\n" +
+					strings.Join(near, "\n") + "\nAsk the person whether they mean one of these; use its address only once they say so."
+			}
+		}
+		if len(out) == 0 && !strings.Contains(text, "close to it") {
+			// mail, invitations and shares only (Pascal, 2026-12-13: "she sends to no one outside them" read as all of
+			// her sending, and a task gave up a WhatsApp message to one of her groups)
+			text = "no one in the person's Google contacts answers to " + strconv.Quote(words) + ": mail, calendar invitations and " +
+				"shares go to no one outside them (the person adds them to their Google contacts first). A WhatsApp message is not " +
+				"this book's: chat_send finds her groups and their people itself. Never make an address up"
 		}
 		if len(unread) > 0 {
 			text += "\n(not read: " + strings.Join(unread, "; ") + ")"
