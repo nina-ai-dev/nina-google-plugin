@@ -18,10 +18,16 @@ import (
 // The book: the person's Google contacts and "other contacts" (People API: people they mailed or who mailed them),
 // and the people they sent mail to (Gmail). Read again after bookFresh; a source that cannot be read is said, and
 // the others still count.
+//
+// Her People card lists only the person's favourites (the user, 2026-12-14: "if contacts from the calendar we display
+// only favorites, and mark them like favorite contacts"; the whole book, other contacts and everyone ever mailed,
+// filled it with addresses): the contacts they starred in Google Contacts (People API: a membership of
+// contactGroups/starred). A name searched for, and every address checked before a deed, still use the whole book.
 
-// Contact is one of the person's people, as the book has them.
+// Contact is one of the person's people, as the book has them; Favourite: starred in their Google contacts.
 type Contact struct {
 	Name, Address, Source string
+	Favourite             bool
 }
 
 const (
@@ -45,14 +51,18 @@ func (g *G) Book() ([]Contact, []string) {
 func (g *G) readBook() ([]Contact, []string) {
 	var out []Contact
 	var unread []string
-	seen := map[string]bool{}
-	add := func(name, address, source string) {
+	seen := map[string]int{} // an address's entry in out, by its mailbox
+	add := func(name, address, source string, favourite bool) {
 		a := normAddr(address)
-		if !isAddr(a) || seen[canon(a)] {
+		if !isAddr(a) {
 			return
 		}
-		seen[canon(a)] = true
-		out = append(out, Contact{Name: strings.TrimSpace(name), Address: a, Source: source})
+		if k, ok := seen[canon(a)]; ok {
+			out[k].Favourite = out[k].Favourite || favourite // one starred contact of two with that address
+			return
+		}
+		seen[canon(a)] = len(out)
+		out = append(out, Contact{Name: strings.TrimSpace(name), Address: a, Source: source, Favourite: favourite})
 	}
 	people := func(source, path, list string) {
 		token := ""
@@ -69,8 +79,13 @@ func (g *G) readBook() ([]Contact, []string) {
 			for k := 0; k < r.n(list); k++ {
 				p := i(list, k)
 				name := r.s(i(p+".names", 0) + ".displayName")
+				starred := false // in the group Google Contacts calls Favorites (only a contact's own: other contacts have none)
+				for m := 0; m < r.n(p+".memberships"); m++ {
+					g := i(p+".memberships", m) + ".contactGroupMembership"
+					starred = starred || r.s(g+".contactGroupResourceName") == "contactGroups/starred" || r.s(g+".contactGroupId") == "starred"
+				}
 				for e := 0; e < r.n(p+".emailAddresses"); e++ {
-					add(name, r.s(i(p+".emailAddresses", e)+".value"), source)
+					add(name, r.s(i(p+".emailAddresses", e)+".value"), source, starred)
 				}
 			}
 			if token = r.s("nextPageToken"); token == "" {
@@ -78,7 +93,7 @@ func (g *G) readBook() ([]Contact, []string) {
 			}
 		}
 	}
-	people("contacts", "/people/me/connections?personFields=names,emailAddresses", "connections")
+	people("contacts", "/people/me/connections?personFields=names,emailAddresses,memberships", "connections")
 	people("other contacts", "/otherContacts?readMask=names,emailAddresses", "otherContacts")
 	r, err := g.call(g.GmailURL, "search_threads", obj("pageSize=", "50", "query", "in:sent newer_than:2y"))
 	if err != nil {
@@ -98,7 +113,7 @@ func (g *G) readBook() ([]Contact, []string) {
 					if name == "" {
 						name = names[normAddr(addr)]
 					}
-					add(name, addr, "sent mail")
+					add(name, addr, "sent mail", false)
 				}
 			}
 		}
@@ -478,13 +493,19 @@ func contactID(c Contact) string {
 	return string(out)
 }
 
-// Entries: the book's entries the words answer (Find's), or with no words the whole book by name (at most 500).
+// Entries: the book's entries the words answer (Find's, the whole book's), or with no words the person's favourites
+// by name (at most 500): her People card's list (the user, 2026-12-14).
 func (g *G) Entries(words string) ([]Contact, []string) {
 	if strings.TrimSpace(words) != "" {
 		return g.Find(words)
 	}
 	book, unread := g.Book()
-	out := append([]Contact(nil), book...)
+	var out []Contact
+	for _, c := range book {
+		if c.Favourite {
+			out = append(out, c)
+		}
+	}
 	sort.SliceStable(out, func(x, y int) bool {
 		a, b := strings.ToLower(firstOr(out[x].Name, out[x].Address)), strings.ToLower(firstOr(out[y].Name, out[y].Address))
 		return a < b
@@ -506,9 +527,13 @@ func (g *G) Entry(id string) (Contact, bool) {
 	return Contact{}, false
 }
 
-// entryJSON: an entry as her contacts facility reads it.
+// entryJSON: an entry as her contacts facility reads it ("favourite": true, a starred contact's).
 func entryJSON(c Contact) string {
-	return string(obj("id", contactID(c), "name", c.Name, "mail", c.Address, "source", c.Source))
+	fav := ""
+	if c.Favourite {
+		fav = "true"
+	}
+	return string(obj("id", contactID(c), "name", c.Name, "mail", c.Address, "source", c.Source, "favourite=", fav))
 }
 
 func firstOr(a, b string) string {

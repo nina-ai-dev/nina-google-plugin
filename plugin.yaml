@@ -4,7 +4,7 @@
 name: google-services
 kind: full
 category: services/google
-version: 0.18.5
+version: 0.18.6
 line: "Google: one search across your Gmail, Drive, Calendar and Chat; her Calendar, Tasks and Gmail (through Google's MCP servers), YouTube on her screen, photos into her albums"
 domains: [agenda]               # domains/<pkg>; images in domains/images.golden
 composed_in: [devices, workspaces/live/domains]   # nina-narratives
@@ -78,8 +78,8 @@ module:                         # a WASM module in Nina's own process, on her co
       description: "Search everything of the person's at once: Gmail, Drive, Calendar and Chat (Google's Workspace search). First when the person asks where or what something was and names no one place; then her mail tool to read a mail's thread."
       input_schema: {"properties": {"query": {"description": "the words, as the person would search (\"photography walks in june\")", "type": "string"}}, "required": ["query"], "type": "object"}
     - name: nina_contacts_find
-      description: "Her contacts facility's (nina-live): the person's contact book's entries the words answer (a name, an address as heard), or with no words all of them by name, as JSON: id (g-…), name, mail, source."
-      input_schema: {"properties": {"words": {"description": "a name, or an address as heard; none: the whole book", "type": "string"}}, "required": [], "type": "object"}
+      description: "Her contacts facility's (nina-live): the person's contact book's entries the words answer (a name, an address as heard), or with no words their favourites (starred in Google Contacts) by name, as JSON: id (g-…), name, mail, source, favourite."
+      input_schema: {"properties": {"words": {"description": "a name, or an address as heard; none: the person's favourites", "type": "string"}}, "required": [], "type": "object"}
     - name: nina_tasks_read
       description: "Her Tasks panel's (nina-live): the person's task lists and one list's open tasks (default their first), as JSON: list, lists [{id, title}], items [{id, title, due, done}]."
       input_schema: {"properties": {"list": {"description": "a list's id (default the person's first)", "type": "string"}}, "required": [], "type": "object"}

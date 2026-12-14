@@ -191,11 +191,19 @@ func google(t *testing.T) (*httptest.Server, *[]string) {
 			return
 		}
 		switch r.URL.Path {
-		case "/people/people/me/connections": // the person's contacts (invented)
-			w.Write([]byte(`{"connections":[{"names":[{"displayName":"Ana Example"}],"emailAddresses":[{"value":"ana@example.org"}]},
+		case "/people/people/me/connections": // the person's contacts (invented; Ana and Pat starred, in both of the shapes Google gives a membership)
+			if !strings.Contains(r.URL.Query().Get("personFields"), "memberships") {
+				w.Write([]byte(`{"connections":[{"names":[{"displayName":"Ana Example"}],"emailAddresses":[{"value":"ana@example.org"}]},
 				{"names":[{"displayName":"Bo Example"}],"emailAddresses":[{"value":"Bo@Example.org"}]},
 				{"names":[{"displayName":"The Team"}],"emailAddresses":[{"value":"team@example.org"}]},
 				{"names":[{"displayName":"Pat Rivers"}],"emailAddresses":[{"value":"pat.rivers@gmail.com"}]}],"nextPageToken":"p2"}`))
+				return
+			}
+			w.Write([]byte(`{"connections":[{"names":[{"displayName":"Ana Example"}],"emailAddresses":[{"value":"ana@example.org"}],
+					"memberships":[{"contactGroupMembership":{"contactGroupResourceName":"contactGroups/myContacts"}},{"contactGroupMembership":{"contactGroupResourceName":"contactGroups/starred"}}]},
+				{"names":[{"displayName":"Bo Example"}],"emailAddresses":[{"value":"Bo@Example.org"}],"memberships":[{"contactGroupMembership":{"contactGroupId":"myContacts"}}]},
+				{"names":[{"displayName":"The Team"}],"emailAddresses":[{"value":"team@example.org"}]},
+				{"names":[{"displayName":"Pat Rivers"}],"emailAddresses":[{"value":"pat.rivers@gmail.com"}],"memberships":[{"contactGroupMembership":{"contactGroupId":"starred"}}]}],"nextPageToken":"p2"}`))
 		case "/people/otherContacts": // people they mailed (invented, of the shapes speech recognition misheard)
 			w.Write([]byte(`{"otherContacts":[{"names":[{"displayName":"Erin Cooper"}],"emailAddresses":[{"value":"erin.cooper@example.net"}]},
 				{"emailAddresses":[{"value":"kit.ora77b@example.net"}]}]}`))
@@ -1017,9 +1025,11 @@ func TestANearMissIsAChoiceOfContacts(t *testing.T) {
 }
 
 // Her contacts facility (nina-live app/contacts.go, the People card): the book's entries as JSON, each with an id of
-// its own (g-…, no address in it), the whole book by name with no words, a name's entries with words; one read by its
-// id. CONTROLS: an id it never gave reads nothing; two addresses have two ids; an address written otherwise has the
-// same one.
+// its own (g-…, no address in it); with no words only the person's favourites (starred in Google Contacts), by name and
+// marked so (the user, 2026-12-14: "if contacts from the calendar we display only favorites, and mark them like
+// favorite contacts"); a name's entries with words, from the whole book; one read by its id. CONTROLS: a contact in
+// another group (myContacts), one in none and an other contact are not listed, but found by name, unmarked; an id it
+// never gave reads nothing; two addresses have two ids; an address written otherwise has the same one.
 func TestHerContactsFacilityReadsTheBook(t *testing.T) {
 	g, _, _ := setup(t)
 	all, err := g.Tool("nina_contacts_find", []byte(`{}`))
@@ -1027,7 +1037,10 @@ func TestHerContactsFacilityReadsTheBook(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got struct {
-		Entries []struct{ ID, Name, Mail, Source string }
+		Entries []struct {
+			ID, Name, Mail, Source string
+			Favourite              bool
+		}
 	}
 	if err := json.Unmarshal([]byte(all), &got); err != nil {
 		t.Fatalf("%v: %s", err, all)
@@ -1035,18 +1048,24 @@ func TestHerContactsFacilityReadsTheBook(t *testing.T) {
 	var names []string
 	ids := map[string]bool{}
 	for _, e := range got.Entries {
-		names = append(names, e.Name+" "+e.Mail)
+		names = append(names, e.Name+" "+e.Mail+" "+strconv.FormatBool(e.Favourite))
 		if !strings.HasPrefix(e.ID, "g-") || len(e.ID) != 12 || strings.Contains(e.ID, "@") || ids[e.ID] {
 			t.Errorf("an entry's id: %+v", e)
 		}
 		ids[e.ID] = true
 	}
-	if len(got.Entries) < 5 || got.Entries[0].Name != "Ana Example" || !strings.Contains(strings.Join(names, "|"), "Erin Cooper erin.cooper@example.net") {
-		t.Errorf("the whole book by name: %v", names)
+	if strings.Join(names, "|") != "Ana Example ana@example.org true|Pat Rivers pat.rivers@gmail.com true" {
+		t.Errorf("the person's favourites by name, marked: %v", names)
 	}
 	erin, _ := g.Tool("nina_contacts_find", []byte(`{"words":"erin"}`))
-	if strings.Count(erin, `"id"`) != 1 || !strings.Contains(erin, `"name":"Erin Cooper","mail":"erin.cooper@example.net"`) {
-		t.Errorf("a name's entries: %s", erin)
+	if strings.Count(erin, `"id"`) != 1 || !strings.Contains(erin, `"name":"Erin Cooper","mail":"erin.cooper@example.net"`) || strings.Contains(erin, "favourite") {
+		t.Errorf("CONTROL: a name's entries, from the whole book (an other contact, not a favourite): %s", erin)
+	}
+	if bo, _ := g.Tool("nina_contacts_find", []byte(`{"words":"bo"}`)); !strings.Contains(bo, `"name":"Bo Example"`) || strings.Contains(bo, "favourite") {
+		t.Errorf("CONTROL: a contact in another group is found by name, not a favourite: %s", bo)
+	}
+	if ana, _ := g.Tool("nina_contacts_find", []byte(`{"words":"ana"}`)); !strings.Contains(ana, `"mail":"ana@example.org","source":"contacts","favourite":true`) {
+		t.Errorf("a favourite found by name is marked: %s", ana)
 	}
 	id := erin[strings.Index(erin, `"id":"`)+6:]
 	id = id[:strings.Index(id, `"`)]
