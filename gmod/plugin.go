@@ -27,6 +27,10 @@ type G struct {
 	bookUnread []string
 	bookAt     time.Time
 	nextPush   time.Time
+
+	check  selfCheck // health.go
+	misses int       // pushes in a row with no answer
+	soon   bool      // the next push sooner
 }
 
 // New is the plugin on Google's own endpoints, its settings read (NINA_PLUGIN_CONFIG: youtube_key, playlists,
@@ -66,6 +70,8 @@ func (g *G) Start() error {
 	}
 	if _, err := g.token(); err != nil {
 		g.H.Log(err.Error())
+		g.heard(err)
+		g.misses, g.soon = 0, false // no answer here counts for nothing yet: her first lines ask again in a moment
 	}
 	g.nextPush = time.Now().Add(5 * time.Second)
 	return nil
@@ -73,29 +79,39 @@ func (g *G) Start() error {
 
 // Tick: each second; her world's lines when it is time.
 func (g *G) Tick(now time.Time) {
+	defer g.told(now)
 	if g.nextPush.IsZero() || now.Before(g.nextPush) {
 		return
 	}
 	g.nextPush = now.Add(g.Every)
 	g.Push()
+	if g.soon {
+		g.soon, g.nextPush = false, now.Add(again)
+	}
 }
+
+// told: its link, told when it changed.
+func (g *G) told(now time.Time) { g.check.tell(now, g.H.Tell, g.H.Log) }
 
 // ---- her world's lines: the next events, the open tasks, the unread mail
 
 // Lines are what she is told now: key → line, in order.
 func (g *G) Lines() [][2]string {
 	if _, err := g.token(); err != nil {
+		g.heard(err)
 		return [][2]string{{"google", "google: " + err.Error()}}
 	}
 	out := [][2]string{{"google", "google: signed in (Calendar and Tasks)"}}
-	if ev, err := g.Events(g.Calendar, 48*time.Hour, 8); err != nil {
+	ev, calErr := g.Events(g.Calendar, 48*time.Hour, 8)
+	if err := calErr; err != nil {
 		out = append(out, [2]string{"google_calendar", "calendar: not read (" + err.Error() + ")"})
 	} else if len(ev) == 0 {
 		out = append(out, [2]string{"google_calendar", "calendar: nothing in the next two days"})
 	} else {
 		out = append(out, [2]string{"google_calendar", "calendar, the next two days: " + strings.Join(ev, "; ")})
 	}
-	if ts, err := g.Tasks(g.List); err != nil {
+	ts, taskErr := g.Tasks(g.List)
+	if err := taskErr; err != nil {
 		out = append(out, [2]string{"google_tasks", "tasks: not read (" + err.Error() + ")"})
 	} else if len(ts) == 0 {
 		out = append(out, [2]string{"google_tasks", "tasks: none open"})
@@ -115,6 +131,7 @@ func (g *G) Lines() [][2]string {
 		out = append(out, [2]string{"google_tasks", "tasks open (" + strconv.Itoa(len(ts)) + "): " + strings.Join(names, "; ")})
 	}
 	ms, est, err := g.SearchMail("is:unread in:inbox", 5)
+	g.heard(calErr, taskErr, err)
 	switch {
 	case err != nil && strings.Contains(err.Error(), "insufficient authentication scopes"):
 		out = append(out, [2]string{"google_mail", "mail: Gmail not in her Google sign-in yet"})

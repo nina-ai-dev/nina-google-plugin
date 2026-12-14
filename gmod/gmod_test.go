@@ -482,7 +482,7 @@ func TestHerWorldIsToldWhatIsComing(t *testing.T) {
 		t.Error("CONTROL: the embed told her world")
 	}
 	g.Tick(t0.Add(time.Minute))
-	if len(f.told) != 5 {
+	if len(f.told) != 6 { // its four lines, the embed, and once that its link is well
 		t.Errorf("told again before its period: %d", len(f.told))
 	}
 	g2 := New(&fake{t: t, files: map[string]string{}, env: map[string]string{}})
