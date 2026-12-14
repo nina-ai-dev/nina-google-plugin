@@ -522,7 +522,7 @@ func (g *G) tool(name string, arg, raw func(string) string, num func(string, int
 		}
 		cs, unread := g.Find(words)
 		if addressLike(words) { // an address as heard: only the one the book has as it is; a close one is never her pick
-			exact := cs[:0:0]      // (Pascal, 2026-12-13: a misheard address found Vlad K. here, and the task invited him
+			exact := cs[:0:0]      // (Pascal, 2026-12-13: a misheard address found Mara L. here, and the task invited him
 			for _, c := range cs { // with no one choosing: the deed's own check, the which-one card, was passed by)
 				if canon(c.Address) == canon(words) {
 					exact = append(exact, c)
