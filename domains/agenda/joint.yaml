@@ -22,5 +22,5 @@ steps:
   - {say: "and she asks which, after done", beat: true, rule: "left_repeating[C=nina_cal]", going: {}}
   - {say: "a calendar she may only read: the host left the event", world: ["+readonly(nina_cal)"]}
   - {say: "and that is said, after done", beat: true, rule: "left_readonly[C=nina_cal]", going: {}}
-  - {say: "the host could not write it, after done", world: ["+failed(shopping)"]}
+  - {say: "the host could not write it, after done", world: ["+unwritten(shopping)"]}
   - {say: "so done is no proof: her answer waits for the host's outcome (nina-live core agendaTold, 2026-12-13)", beat: true, rule: "write_failed[C=shopping]", going: {}}

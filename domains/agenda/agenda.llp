@@ -34,7 +34,7 @@ pred cmd_event(target) : home.       % an event (its summary, start and duration
 pred cmd_todo(target) : home.        % a to-do (its summary and due date: the payload)
 pred cmd_remove(target) : home.      % an item off a list, or one of her own events off a calendar (its summary: the
                                      % payload; 2026-11-26, a calendar's 2026-12-12)
-pred failed(target) : home.          % the host: the calendar or list did not take the write
+pred unwritten(target) : home.       % the host: the calendar or list did not take the write
 pred theirs(target) : home.          % the host: the event named is the person's own (it has no mark of hers): left
 pred shared(target) : home.          % the host: the event named has people invited: left
 pred unclear(target) : home.         % the host: no event has those words, or several have: nothing taken off
@@ -43,6 +43,7 @@ pred readonly(target) : home.        % the host: that calendar is one she may on
 
 pred done(agenda_act) : home.
 pred refused(agenda_act) : home.
+pred failed(agenda_act) : home.      % the host could not do what was asked (a write that did not reach)
 pred put(target) : home.
 pred added(target) : home.
 pred removed(target) : home.
@@ -63,21 +64,24 @@ stage serve {
   % One of her own events off a calendar she writes, as her task's tool does (google_calendar_remove; nina-controller,
   % 2026-12-12): the host takes off only an event that carries her mark and has nobody invited, and says which it
   % left and why (theirs, shared, unclear; repeating and readonly, 2026-12-13). A repeating event comes off as the
-  % person said: one occurrence (its day) or all of them (the scope slot); not said, she asks.
+  % person said: one occurrence (its day) or all of them (the scope slot); not said, she asks. What the host left is
+  % the act's outcome, refused (and a write that did not reach, failed), as remove_theirs's is: never only a line, so
+  % whatever tells what she did reads it as not done, as her host's own answer to the call already says (nina-live
+  % agenda Told; revisor's narration-heldout.md, 2026-12-15).
   %% I take it off {L}, if it is one I put there.
   remove_cal [dyn] : cmd_remove(L) * $writable(L) * $calendar(L) -o removed(L) * done(agenda).
   %% That calendar is yours: I take only my own events off a calendar. You remove yours.
   remove_theirs [dyn] : cmd_remove(person_cal) -o refused(agenda).
   %% That event on {C} is yours, not one I put there: I left it. You remove it yourself.
-  left_theirs [dyn] : theirs(C) -o ().
+  left_theirs [dyn] : theirs(C) -o refused(agenda).
   %% That event on {C} has people invited: cancelling it is yours. I left it.
-  left_shared [dyn] : shared(C) -o ().
+  left_shared [dyn] : shared(C) -o refused(agenda).
   %% I did not find one event by that name on {C}: there is none, or there are several. Tell me its day.
-  left_unclear [dyn] : unclear(C) -o ().
+  left_unclear [dyn] : unclear(C) -o refused(agenda).
   %% That event on {C} repeats. Just this one, or all of them?
-  left_repeating [dyn] : repeating(C) -o ().
+  left_repeating [dyn] : repeating(C) -o refused(agenda).
   %% That calendar is read-only for me, so I can't take it off.
-  left_readonly [dyn] : readonly(C) -o ().
+  left_readonly [dyn] : readonly(C) -o refused(agenda).
   %% It did not reach {C}, so it is not done.
-  write_failed [dyn] : failed(C) -o ().
+  write_failed [dyn] : unwritten(C) -o failed(agenda).
 }
