@@ -1,13 +1,14 @@
 # metis rows — catalog agenda_port v1; GENERATED, do not edit.
 W 1
 E individuals individual is_a
-E offering offered does fits told_by usual persons filled runs fired_by approved_for
-E owning own passes drafts runs
+E offering offered does fits told_by usual persons filled runs fired_by approved_for by reaches
+E owning own passes drafts runs reads hosted
 E replaying replayed replays
 E naming notion stands_for
 E reporting report reports gives raises shows proposes happened opens_wait
 E noting command notes
-E observing sensor measures
+E observing sensor tells measures reads_as signs
+E providing skill provides
 T individual class base
 T offered verb base
 T own verb open
@@ -16,9 +17,11 @@ T command - open
 T notion - base
 T report - open
 T sensor - base
+T skill - base
 T agenda_verb offered closed event todo remove
 T agenda_notion notion closed event item
 H approved_for
+H by
 H does
 h event add appointment
 h remove remove entry
@@ -33,6 +36,7 @@ h remove
 h todo
 H gives
 H happened
+H hosted
 H is_a
 H measures
 H notes
@@ -41,15 +45,21 @@ H passes
 h *own
 H persons
 H proposes
+H provides
 H raises
+H reaches
+H reads
+H reads_as
 H replays
 h *replayed
 H reports
 h *report
 H runs
 H shows
+H signs
 H stands_for
 h event exact appointment
 h item exact entry
+H tells
 H told_by
 H usual
