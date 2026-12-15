@@ -1,5 +1,6 @@
 # metis rows — catalog agenda_port v1; GENERATED, do not edit.
 W 1
+E individuals individual is_a
 E offering offered does fits told_by usual persons filled runs fired_by approved_for
 E owning own passes drafts runs
 E replaying replayed replays
@@ -7,6 +8,7 @@ E naming notion stands_for
 E reporting report reports gives raises shows proposes happened opens_wait
 E noting command notes
 E observing sensor measures
+T individual class base
 T offered verb base
 T own verb open
 T replayed verb open
@@ -31,6 +33,7 @@ h remove
 h todo
 H gives
 H happened
+H is_a
 H measures
 H notes
 H opens_wait

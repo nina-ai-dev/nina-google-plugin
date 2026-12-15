@@ -10,7 +10,7 @@ on:
 permissions:
   contents: read
 env:
-  PIN_METIS_LANG: 9472496ddf9791c3badad3a0d92cc82547af2745   # as nina-live's ci.yml
+  PIN_METIS_LANG: d108108a55064133c5500dc7ed259cdecccfc9bf   # as nina-live's ci.yml
 jobs:
   test:
     runs-on: ubuntu-24.04
