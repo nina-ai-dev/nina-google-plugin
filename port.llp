@@ -1,0 +1,39 @@
+% nina-google-plugin's adapter in her ontology's terms (nina-live skills/nina/plugin-writing 4d): its port, checked by
+% the compiler against her classes and deeds; port.rows is generated from it by nina-narratives ontology/ports.py
+% --write (metisc --rows, METIS_HOME at nina-narratives). It replaces ontology.yaml's tools: and provides:; the
+% provider's own model (entities, operations, callbacks) is provider.yaml. Her nina_* tools are her skills' own.
+% Its rules for the agenda are another port, domains/agenda/port.llp.
+catalog google_port 1.
+include "ontology/port/terms.llp".
+
+% reads, each of a class of hers
+type google_own < own {google_calendar_events google_calendars google_free_time google_docs_find google_doc_read
+  google_contacts_find google_tasks google_task_lists google_search}.
+reads(google_calendar_events, appointment). reads(google_calendars, calendar). reads(google_free_time, appointment).
+reads(google_docs_find, document). reads(google_doc_read, document).
+reads(google_contacts_find, person).   % the person's contact book: every address she sends to is one of it
+reads(google_tasks, entry). reads(google_task_lists, entry). reads(google_search, record).
+
+% deeds, each a deed of hers on a class of hers (the marks, mild or lasting, are her ontology's)
+type google_verb < offered {google_calendar_add google_calendar_invite google_calendar_remove google_doc_write
+  google_doc_change google_doc_remove google_doc_share google_task_add google_task_remove}.
+does(google_calendar_add, add, appointment).
+does(google_calendar_invite, invite, person).       % the desk's invite: people added to an event
+does(google_calendar_remove, remove, appointment).  % one of her own events off the calendar (never the person's)
+does(google_doc_write, add, record).                % write_document
+does(google_doc_change, revise, document).          % change_document
+does(google_doc_remove, remove, record).            % remove_document (Drive's trash, 30 days)
+does(google_doc_share, publish, record).            % share_document: a person or a group, to read or comment; never to edit, never by link
+does(google_task_add, add, entry).
+does(google_task_remove, remove, entry).
+% the part of a contact each reaches someone at: an invite and a share go to an address of mail
+reaches(google_calendar_invite, mail).
+reaches(google_doc_share, mail).
+
+% her skills it provides
+type google_skill < skill {agenda desk mail contacts media}.
+provides(agenda, appointment). provides(agenda, entry).
+provides(desk, calendar). provides(desk, appointment). provides(desk, document).   % nina-narratives ontology/fields/desk.yaml
+provides(mail, record).              % read and drafted; never sent (publish is the person's)
+provides(contacts, person).          % the person's contact book (reads only)
+provides(media, viewing). provides(media, record).   % videos shown; photos kept as the household's records

@@ -9,7 +9,7 @@ include "ontology/port/terms.llp".
 % its verbs that are deeds of hers
 % a proposal of her own must say which item: no default list, and no empty one. REMOVE on a calendar (one of her own
 % events off it, 2026-12-12) is weighed by this offer too, as remove entry: an offer is one deed on one class per
-% verb. Her task's google_calendar_remove is remove appointment (ontology.yaml); both are lasting and ask the same
+% verb. Her task's google_calendar_remove is remove appointment (port.llp); both are lasting and ask the same
 % consent (nina-narratives ontology/test_holds.py), so the gate holds them alike
 type agenda_verb < offered {event todo remove}.
 does(event, add, appointment).

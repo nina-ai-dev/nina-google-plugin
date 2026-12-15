@@ -15,7 +15,7 @@ OPERATIONS = {"EVENT": "calendar.create_event", "TODO": "tasks.create_task", "RE
 
 
 def test_agenda_provider_and_agency(tmp_path):
-    model = yaml.safe_load((ROOT / "ontology.yaml").read_text())
+    model = yaml.safe_load((ROOT / "provider.yaml").read_text())
     folder = ROOT / "domains/agenda"
     assert (folder / "port.rows").read_text() == ports.compiled(folder)
     port = ports.read(folder)
@@ -31,3 +31,17 @@ def test_agenda_provider_and_agency(tmp_path):
     staged = shutil.copytree(folder, tmp_path / "agenda")
     result, _ = joint.run(staged)
     assert result and not [row for row in result if row[1]]
+
+
+def test_its_adapter_is_its_port():
+    """Its adapter is its port (nina-live skills/nina/plugin-writing 4d): port.rows is current, the compiler and her
+    checks find nothing wrong, and each of its own tools is named there once, as a read or a deed. (Its CONTROL, a port
+    that says one thing otherwise, is nina-live's TestAnAdapterReadAsItsPortIsItsYAML.)"""
+    assert (ROOT / "port.rows").read_text() == ports.compiled(ROOT)
+    port = ports.read(ROOT)
+    assert not ports.check(port, ROOT)
+    named = set(port["own"]) | set(port["offers"])
+    assert not set(port["own"]) & set(port["offers"])
+    tools = {t["name"] for t in yaml.safe_load((ROOT / "plugin.yaml").read_text())["module"]["tools"]}
+    own = {t for t in tools if not t.startswith("nina_")}   # her nina_* tools are her skills' own
+    assert own == named, (sorted(own - named), sorted(named - own))
