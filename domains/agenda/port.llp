@@ -1,0 +1,23 @@
+% agenda: what it is in Nina's terms (nina-narratives ontology/port/port.llp). Its rows: port.rows (metisc --rows).
+% Nothing is noted: to add or remove is nothing that goes on, and a done verb may still fail at the host (failed). Not
+% here yet: what a calendar's events mean to her (coming, ahead): the world's register's to tell (RUNTIME 1.3). REMOVE
+% is lasting, so it is held and weighed. No rule of the ontology can doubt a removal, so it goes ahead with no yes:
+% the user's decision, 2026-12-01 (ontology/test_holds.py lists every such deed).
+catalog agenda_port 1.
+include "ontology/port/terms.llp".
+
+% its verbs that are deeds of hers
+% a proposal of her own must say which item: no default list, and no empty one. REMOVE on a calendar (one of her own
+% events off it, 2026-12-12) is weighed by this offer too, as remove entry: an offer is one deed on one class per
+% verb. Her task's google_calendar_remove is remove appointment (ontology.yaml); both are lasting and ask the same
+% consent (nina-narratives ontology/test_holds.py), so the gate holds them alike
+type agenda_verb < offered {event todo remove}.
+does(event, add, appointment).
+does(todo, add, entry).
+does(remove, remove, entry).
+type agenda_slot < slot {summary}.
+filled(remove, summary, what).
+% its notions, each tied to one class of hers
+type agenda_notion < notion {event item}.
+stands_for(event, exact, appointment).
+stands_for(item, exact, entry).
