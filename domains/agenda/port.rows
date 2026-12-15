@@ -1,6 +1,6 @@
 # metis rows — catalog agenda_port v1; GENERATED, do not edit.
 W 1
-E individuals individual is_a
+E individuals individual is_a known_as
 E offering offered does fits told_by usual persons filled runs fired_by approved_for by reaches
 E owning own passes drafts runs reads hosted
 E replaying replayed replays
@@ -38,6 +38,7 @@ H gives
 H happened
 H hosted
 H is_a
+H known_as
 H measures
 H notes
 H opens_wait
