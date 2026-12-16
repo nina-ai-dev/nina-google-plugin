@@ -59,6 +59,9 @@ module:                         # a WASM module in Nina's own process, on her co
     - name: google_doc_remove
       description: "Put a document of the person's Drive in its trash (only when the person asked): the person can bring it back within 30 days. Only a document she made, or one the person opened with her: Drive refuses the rest."
       input_schema: {"properties": {"id": {"description": "the document's id, from google_docs_find", "type": "string"}}, "required": ["id"], "type": "object"}
+    - name: google_visitor_form
+      description: "Bring the visitor form up on her screen at reception (when a visitor is to sign it, or asks to): the office's form, filled in and signed with a pen by the visitor there, and kept as a PDF in the office's Drive. Fields the visitor already told you (their name, their organisation) may be given; the visitor checks them on the form. Signing is the visitor's own, on the screen: never yours."
+      input_schema: {"properties": {"fields": {"description": "the form's fields the visitor already said, by name: {\"name\": …, \"organisation\": …}", "type": "object"}}, "type": "object"}
     - name: google_doc_share
       description: "Share a document of the person's Drive with one person or a group by their address (only when the person asked), as reader (default) or commenter, never to edit; Google tells them, and may ask the person to confirm first (Nina asks them). The address is checked against the person's contacts as an invitation's is. Only a document she made, or one the person opened with her: Drive refuses the rest."
       input_schema: {"properties": {"email": {"description": "their address", "type": "string"}, "id": {"description": "the document's id, from google_docs_find or google_doc_write", "type": "string"}, "role": {"description": "reader or commenter (default reader)", "enum": ["reader", "commenter"], "type": "string"}}, "required": ["id", "email"], "type": "object"}
@@ -157,4 +160,6 @@ config:                         # her Settings' card for this plugin (strings; N
   - {key: playlists, label: "Her playlists", kind: text, help: "her own by name, Name=ID, comma separated (unlisted ones too)"}
   - {key: calendar, label: "The calendar", kind: text, help: "the calendar she reads and writes (default primary: your own)"}
   - {key: list, label: "The task list", kind: text, help: "the task list she reads and writes, its title (default your first)"}
+  - {key: visitor_template, label: "The visitor form", kind: text, help: "a Google Doc's link: the office's form, each {{name}}, {{organisation}} or other {{word}} a field the visitor fills in, {{date}} and {{time}} hers, the pen at {{signature}} (else at its end); empty: no visitor form"}
+  - {key: visitor_folder, label: "Signed forms go to", kind: text, help: "a Drive folder's id that Nina made (empty: she makes Visitor forms at the first signing); Drive keeps them under the office's own rules"}
 web: web/cards.json             # her screens' Agenda tab, Home cards, videos and photos (nina-live docs/design/plugin-cards.md)

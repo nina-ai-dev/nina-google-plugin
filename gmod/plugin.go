@@ -28,13 +28,14 @@ type G struct {
 	bookAt     time.Time
 	nextPush   time.Time
 
-	check  selfCheck // health.go
-	misses int       // pushes in a row with no answer
-	soon   bool      // the next push sooner
+	check   selfCheck // health.go
+	visitor visitor   // visitor.go: the visitor form
+	misses  int       // pushes in a row with no answer
+	soon    bool      // the next push sooner
 }
 
 // New is the plugin on Google's own endpoints, its settings read (NINA_PLUGIN_CONFIG: youtube_key, playlists,
-// calendar, list).
+// calendar, list, visitor_template, visitor_folder).
 func New(h Host) *G {
 	g := &G{H: h, CalendarURL: CalendarURL, TasksURL: TasksURL, GmailURL: GmailURL,
 		SearchURL: SearchURL, DriveURL: DriveURL, DocsURL: DocsURL, YouTubeURL: "https://www.googleapis.com/youtube/v3", PhotosURL: "https://photoslibrary.googleapis.com/v1",
@@ -49,6 +50,8 @@ func New(h Host) *G {
 			g.List = v
 		}
 		g.YouTubeKey = strings.TrimSpace(d.s("youtube_key"))
+		g.visitor.template = templateID(d.s("visitor_template")) // a link that is no Doc's: the form stays off
+		g.visitor.folder = strings.TrimSpace(d.s("visitor_folder"))
 		for _, x := range strings.Split(d.s("playlists"), ",") {
 			if n, id, ok := strings.Cut(x, "="); ok && strings.TrimSpace(n) != "" && strings.TrimSpace(id) != "" {
 				g.Playlists[strings.TrimSpace(n)] = strings.TrimSpace(id)
@@ -503,6 +506,8 @@ func (g *G) tool(name string, arg, raw func(string) string, num func(string, int
 			return "", ownOnly(err, "remove")
 		}
 		return "in the Drive trash: " + id + " (the person can bring it back from Drive's trash within 30 days)", nil
+	case "google_visitor_form":
+		return g.visitorForm(raw)
 	case "google_doc_share":
 		id, email, role := arg("id"), normAddr(arg("email")), strings.ToLower(or(arg("role"), "reader"))
 		if id == "" || !strings.Contains(email, "@") {

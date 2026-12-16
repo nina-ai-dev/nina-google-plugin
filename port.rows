@@ -18,7 +18,7 @@ T notion - base
 T report - open
 T sensor - base
 T skill - base
-T google_own own closed google_calendar_events google_calendars google_free_time google_docs_find google_doc_read google_contacts_find google_tasks google_task_lists google_search
+T google_own own closed google_calendar_events google_calendars google_free_time google_docs_find google_doc_read google_contacts_find google_tasks google_task_lists google_search google_visitor_form
 T google_verb offered closed google_calendar_add google_calendar_invite google_calendar_remove google_doc_write google_doc_change google_doc_remove google_doc_share google_task_add google_task_remove
 T google_skill skill closed agenda desk mail contacts media
 H approved_for
@@ -65,6 +65,7 @@ h google_free_time
 h google_search
 h google_task_lists
 h google_tasks
+h google_visitor_form
 H persons
 H proposes
 H provides
@@ -91,6 +92,7 @@ h google_free_time appointment
 h google_search record
 h google_task_lists entry
 h google_tasks entry
+h google_visitor_form document
 H reads_as
 H replays
 h *replayed

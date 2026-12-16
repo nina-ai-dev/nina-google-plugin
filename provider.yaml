@@ -144,6 +144,7 @@ callbacks:
   google_doc_change: {operation: docs.update_doc, target: file_id, receipt: doc_replies}
   google_doc_remove: {operation: drive.trash_file, target: file_id, receipt: provider_ack}
   google_doc_share: {operation: drive.share_file, target: file_id, receipt: provider_ack}
+  google_visitor_form: {operation: drive.download_file_content, target: file_id, receipt: file_text}   # the form's template, read when the card opens
   google_tasks: {operation: tasks.list_tasks, target: list_id, receipt: task_page}
   google_task_lists: {operation: tasks.list_task_lists, target: account, receipt: list_page}
   google_task_add: {operation: tasks.create_task, target: list_id, receipt: created_task}

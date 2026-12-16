@@ -9,6 +9,7 @@ package main
 import (
 	"errors"
 	"runtime"
+	"strconv"
 	"syscall"
 	"time"
 	"unsafe"
@@ -78,8 +79,30 @@ func ninaTool(nlen, alen uint32) uint64 {
 }
 
 //go:wasmexport nina_ui
-func ninaUI(n uint32) uint64 { // no card of its own here: its cards are Nina's (web/cards.json), its sign-in binding/'s
-	return answer([]byte("404\nno card endpoint"))
+func ninaUI(n uint32) uint64 { // its one card of its own: the visitor form (web/visitor-card.js); its other cards are Nina's
+	req := in[:n]
+	line := req
+	for k, c := range req {
+		if c == '\n' {
+			line, req = req[:k], req[k+1:]
+			break
+		}
+	}
+	method, path := line, line[:0]
+	for k, c := range line {
+		if c == ' ' {
+			method, path = line[:k], line[k+1:]
+			break
+		}
+	}
+	code, body := g.UI(string(method), string(path), req)
+	o := strconv.AppendInt(out[:0], int64(code), 10)
+	o = append(o, '\n')
+	if len(o)+len(body) > len(out) {
+		return fail("its answer is larger than its buffer")
+	}
+	o = append(o, body...)
+	return uint64(ptr(out[:]))<<32 | uint64(len(o))
 }
 
 // Nina's facilities.
