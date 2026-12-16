@@ -14,53 +14,56 @@ include "../iface/home.llp".   % the person's intent through the director (ask_a
 % the calendars and lists Nina knows (their entities are the host's: agenda.yaml in nina.yaml)
 type target {nina_cal nina_local person_cal my_tasks nina_todo shopping}.
 type agenda_act {agenda}.
+% what the person asks of a calendar or a list: one notion, a write, over its verb (the lifting audit: cmd_event ~
+% cmd_todo ~ cmd_remove, and what each wrote, put ~ added ~ removed)
+type agenda_cmd {event todo remove}.
+% why the host left an event on a calendar (nina-live agenda Left*): one notion over its reason (the audit: theirs ~
+% shared ~ unclear ~ repeating ~ readonly)
+type left_why {theirs shared unclear repeating readonly}.
 
 bwd writable(target).
-bwd calendar(target).
-bwd tasklist(target).
+% what a target is: a calendar or a task list (the audit: calendar ~ tasklist, one notion over the kind)
+type store_kind {calendar tasklist}.
+bwd store(target, store_kind).
 writable(nina_cal).
 writable(nina_local).
 writable(my_tasks).
 writable(nina_todo).
 writable(shopping).
-calendar(nina_cal).
-calendar(nina_local).
-calendar(person_cal).
-tasklist(my_tasks).
-tasklist(nina_todo).
-tasklist(shopping).
+store(nina_cal, calendar).
+store(nina_local, calendar).
+store(person_cal, calendar).
+store(my_tasks, tasklist).
+store(nina_todo, tasklist).
+store(shopping, tasklist).
 
-pred cmd_event(target) : home.       % an event (its summary, start and duration: the payload)
-pred cmd_todo(target) : home.        % a to-do (its summary and due date: the payload)
-pred cmd_remove(target) : home.      % an item off a list, or one of her own events off a calendar (its summary: the
-                                     % payload; 2026-11-26, a calendar's 2026-12-12)
+pred cmd_agenda(agenda_cmd, target) : home.   % event: an event (its summary, start and duration: the payload); todo:
+                                     % a to-do (its summary and due date); remove: an item off a list, or one of her own
+                                     % events off a calendar (its summary; 2026-11-26, a calendar's 2026-12-12)
 pred unwritten(target) : home.       % the host: the calendar or list did not take the write
-pred theirs(target) : home.          % the host: the event named is the person's own (it has no mark of hers): left
-pred shared(target) : home.          % the host: the event named has people invited: left
-pred unclear(target) : home.         % the host: no event has those words, or several have: nothing taken off
-pred repeating(target) : home.       % the host: the event named repeats, and the person said neither one nor all of it
-pred readonly(target) : home.        % the host: that calendar is one she may only read: nothing taken off
+pred left_event(left_why, target) : home.  % the host left the event named: theirs, the person's own (no mark of hers);
+                                     % shared, people are invited; unclear, no event has those words or several have;
+                                     % repeating, it repeats and the person said neither one nor all; readonly, a
+                                     % calendar she may only read
 
 pred done(agenda_act) : home.
 pred refused(agenda_act) : home.
 pred failed(agenda_act) : home.      % the host could not do what was asked (a write that did not reach)
-pred put(target) : home.
-pred added(target) : home.
-pred removed(target) : home.
+pred wrote(agenda_cmd, target) : home.   % what was written where: an event put, a to-do added, an item taken off
 
 stage serve {
   %% I put it on {C}.
-  event [dyn] : cmd_event(C) * $writable(C) * $calendar(C) -o put(C) * done(agenda).
+  event [dyn] : cmd_agenda(event, C) * $writable(C) * $store(C, calendar) -o wrote(event, C) * done(agenda).
   %% That calendar is yours: I put my events on my own calendar, which your phone shows beside it.
-  event_theirs [dyn] : cmd_event(person_cal) -o refused(agenda).
+  event_theirs [dyn] : cmd_agenda(event, person_cal) -o refused(agenda).
   %% {C} is a task list, not a calendar.
-  event_list [dyn] : cmd_event(C) * $tasklist(C) -o refused(agenda).
+  event_list [dyn] : cmd_agenda(event, C) * $store(C, tasklist) -o refused(agenda).
   %% I add it to {L}.
-  todo [dyn] : cmd_todo(L) * $writable(L) * $tasklist(L) -o added(L) * done(agenda).
+  todo [dyn] : cmd_agenda(todo, L) * $writable(L) * $store(L, tasklist) -o wrote(todo, L) * done(agenda).
   %% {L} is a calendar, not a task list.
-  todo_cal [dyn] : cmd_todo(L) * $calendar(L) -o refused(agenda).
+  todo_cal [dyn] : cmd_agenda(todo, L) * $store(L, calendar) -o refused(agenda).
   %% I take it off {L}.
-  remove [dyn] : cmd_remove(L) * $writable(L) * $tasklist(L) -o removed(L) * done(agenda).
+  remove [dyn] : cmd_agenda(remove, L) * $writable(L) * $store(L, tasklist) -o wrote(remove, L) * done(agenda).
   % One of her own events off a calendar she writes, as her task's tool does (google_calendar_remove; nina-controller,
   % 2026-12-12): the host takes off only an event that carries her mark and has nobody invited, and says which it
   % left and why (theirs, shared, unclear; repeating and readonly, 2026-12-13). A repeating event comes off as the
@@ -69,19 +72,19 @@ stage serve {
   % whatever tells what she did reads it as not done, as her host's own answer to the call already says (nina-live
   % agenda Told; revisor's narration-heldout.md, 2026-12-15).
   %% I take it off {L}, if it is one I put there.
-  remove_cal [dyn] : cmd_remove(L) * $writable(L) * $calendar(L) -o removed(L) * done(agenda).
+  remove_cal [dyn] : cmd_agenda(remove, L) * $writable(L) * $store(L, calendar) -o wrote(remove, L) * done(agenda).
   %% That calendar is yours: I take only my own events off a calendar. You remove yours.
-  remove_theirs [dyn] : cmd_remove(person_cal) -o refused(agenda).
+  remove_theirs [dyn] : cmd_agenda(remove, person_cal) -o refused(agenda).
   %% That event on {C} is yours, not one I put there: I left it. You remove it yourself.
-  left_theirs [dyn] : theirs(C) -o refused(agenda).
+  left_theirs [dyn] : left_event(theirs, C) -o refused(agenda).
   %% That event on {C} has people invited: cancelling it is yours. I left it.
-  left_shared [dyn] : shared(C) -o refused(agenda).
+  left_shared [dyn] : left_event(shared, C) -o refused(agenda).
   %% I did not find one event by that name on {C}: there is none, or there are several. Tell me its day.
-  left_unclear [dyn] : unclear(C) -o refused(agenda).
+  left_unclear [dyn] : left_event(unclear, C) -o refused(agenda).
   %% That event on {C} repeats. Just this one, or all of them?
-  left_repeating [dyn] : repeating(C) -o refused(agenda).
+  left_repeating [dyn] : left_event(repeating, C) -o refused(agenda).
   %% That calendar is read-only for me, so I can't take it off.
-  left_readonly [dyn] : readonly(C) -o refused(agenda).
+  left_readonly [dyn] : left_event(readonly, C) -o refused(agenda).
   %% It did not reach {C}, so it is not done.
   write_failed [dyn] : unwritten(C) -o failed(agenda).
 }

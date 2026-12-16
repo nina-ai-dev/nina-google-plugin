@@ -16,11 +16,11 @@ steps:
   - {say: "one of her own events comes off her calendar the same way: held, and it goes ahead", ask: REMOVE, as: owner, slots: {calendar: nina_cal}, answer: held, rule: "remove_cal[L=nina_cal]", ends: done, going: {}}
   - {say: "the agenda's own rules still say what can be removed: nothing off the person's own calendar", ask: REMOVE, as: owner, slots: {calendar: person_cal}, answer: held, rule: remove_theirs, ends: refused, going: {}}
   - {say: "nor may a guest take an event off", ask: REMOVE, as: guest, slots: {calendar: nina_cal}, answer: turned_away, rule: none, ends: none, going: {}}
-  - {say: "the event named was the person's own: the host left it", world: ["+theirs(nina_cal)"]}
+  - {say: "the event named was the person's own: the host left it", world: ["+left_event(theirs,nina_cal)"]}
   - {say: "and that is said, after done", beat: true, rule: "left_theirs[C=nina_cal]", going: {}}
-  - {say: "the event named repeats and the person said neither one nor all: the host left it", world: ["+repeating(nina_cal)"]}
+  - {say: "the event named repeats and the person said neither one nor all: the host left it", world: ["+left_event(repeating,nina_cal)"]}
   - {say: "and she asks which, after done", beat: true, rule: "left_repeating[C=nina_cal]", going: {}}
-  - {say: "a calendar she may only read: the host left the event", world: ["+readonly(nina_cal)"]}
+  - {say: "a calendar she may only read: the host left the event", world: ["+left_event(readonly,nina_cal)"]}
   - {say: "and that is said, after done", beat: true, rule: "left_readonly[C=nina_cal]", going: {}}
   - {say: "the host could not write it, after done", world: ["+unwritten(shopping)"]}
   - {say: "so done is no proof: her answer waits for the host's outcome (nina-live core agendaTold, 2026-12-13)", beat: true, rule: "write_failed[C=shopping]", going: {}}

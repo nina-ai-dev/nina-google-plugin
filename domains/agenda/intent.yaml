@@ -47,14 +47,14 @@ spoken:
   examples:
     - ["add buy batteries to my tasks", {"intent":"TODO","summary":"Buy batteries"}, "Added."]
 map:
-  - {verb: EVENT, atom: "cmd_event({calendar:target})", act: agenda}
-  - {verb: EVENT, atom: "cmd_event(nina_cal)", act: agenda}
-  - {verb: TODO, atom: "cmd_todo({list:target})", act: agenda}
-  - {verb: TODO, atom: "cmd_todo({calendar:target})", act: agenda}
-  - {verb: TODO, atom: "cmd_todo(my_tasks)", act: agenda}
-  - {verb: REMOVE, atom: "cmd_remove({list:target})", act: agenda}
-  - {verb: REMOVE, atom: "cmd_remove({calendar:target})", act: agenda}
-  - {verb: REMOVE, atom: "cmd_remove(my_tasks)", act: agenda}
+  - {verb: EVENT, atom: "cmd_agenda(event,{calendar:target})", act: agenda}
+  - {verb: EVENT, atom: "cmd_agenda(event,nina_cal)", act: agenda}
+  - {verb: TODO, atom: "cmd_agenda(todo,{list:target})", act: agenda}
+  - {verb: TODO, atom: "cmd_agenda(todo,{calendar:target})", act: agenda}
+  - {verb: TODO, atom: "cmd_agenda(todo,my_tasks)", act: agenda}
+  - {verb: REMOVE, atom: "cmd_agenda(remove,{list:target})", act: agenda}
+  - {verb: REMOVE, atom: "cmd_agenda(remove,{calendar:target})", act: agenda}
+  - {verb: REMOVE, atom: "cmd_agenda(remove,my_tasks)", act: agenda}
 outcomes: {done: done, refused: refused, failed: failed}
 # The rules that ask the person for a slot of this card (rule: slot): her host tells her voice to call again with it when
 # the person already said it, naming the slot (nina-live core askedAgain; nina-controller, 2026-12-13: declared, never
