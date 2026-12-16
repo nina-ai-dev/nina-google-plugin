@@ -1,6 +1,6 @@
 package gmod
 
-// The visitor form (nina-narratives s-9e82adeb, design v2): the office's Google Doc template, its {{placeholders}}
+// nina-visitor-form (beta), the visitor form (nina-narratives s-9e82adeb, design v2): the office's Google Doc template, its {{placeholders}}
 // filled on her card at reception, signed there with a pen, and kept as a PDF in the office's own Drive. Her part is
 // one tool, google_visitor_form, which brings the card up; the signature is the visitor's act on the card, never a
 // tool's. Nothing of a visitor is kept here: the fields wait in memory only until the card signs or clears them, and

@@ -1,4 +1,4 @@
-// nina-visitor-card: the visitor form at reception (nina-narratives s-9e82adeb, design v2). The office's Google Doc
+// nina-visitor-card: nina-visitor-form (beta), the visitor form at reception (nina-narratives s-9e82adeb, design v2). The office's Google Doc
 // template, its {{placeholders}} as fields (typed here, or what the visitor told Nina), the document shown filled in,
 // a pen to sign with, then Sign and Done; Next visitor clears it all. The signed PDF goes to the office's Drive
 // through the plugin's module (gmod/visitor.go); nothing of a visitor is kept on the tablet. It extends her card
@@ -30,7 +30,7 @@ class NinaVisitorCard extends Base {
   setConfig(c) {
     this.c = c || {};
     if (this.root) return;
-    const el = this.frame(null, 0, "mdi:draw-pen", "Visitor form", "please read it, fill it in and sign it");
+    const el = this.frame(null, 0, "mdi:draw-pen", "Visitor form (beta)", "please read it, fill it in and sign it");
     el.innerHTML = `
       <div class="form">
         <div class="fields"></div>

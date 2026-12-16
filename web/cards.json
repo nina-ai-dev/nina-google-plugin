@@ -1,7 +1,7 @@
 {
   "plugin": "google-services",
   "title": "Google",
-  "_doc": "Her screens' cards for Google (nina-live docs/design/plugin-cards.md): the YouTube videos and photos on her Home page and the Google sign-in on her Settings. The Agenda is Nina's own card (acasa side.html, 2026-12-04): her agenda over whichever plugin keeps it. Card types: her presenter's (nina-ha-integration ha-ui/www/nina: nina-domain-card, nina-media-card); modules lists any of this plugin's own. The visitor form (nina-narratives s-9e82adeb): its own module web/visitor-card.js, a page of her side page that google_visitor_form brings up; it calls the plugin's module (plugin_call /ui/visitor…).",
+  "_doc": "Her screens' cards for Google (nina-live docs/design/plugin-cards.md): the YouTube videos and photos on her Home page and the Google sign-in on her Settings. The Agenda is Nina's own card (acasa side.html, 2026-12-04): her agenda over whichever plugin keeps it. Card types: her presenter's (nina-ha-integration ha-ui/www/nina: nina-domain-card, nina-media-card); modules lists any of this plugin's own. nina-visitor-form (beta), the visitor form (nina-narratives s-9e82adeb): its own module web/visitor-card.js, a page of her side page that google_visitor_form brings up; it calls the plugin's module (plugin_call /ui/visitor…).",
   "modules": [
     "visitor-card.js"
   ],
@@ -34,7 +34,7 @@
   "pages": [
     {
       "path": "visitor",
-      "title": "Visitor form",
+      "title": "Visitor form (beta)",
       "icon": "mdi:draw-pen",
       "cards": [
         [
