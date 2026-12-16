@@ -35,7 +35,7 @@ env:
 jobs:
   certify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90   # as nina-narratives' certify (890b315): 45-60 min since the alignment steps; cancelled at 30 on 2026-12-07
+    timeout-minutes: 150  # a normal run takes ~60 min, a slow runner 90+ (2026-12-16: cancelled at 90 inside its SITL, all else passed); as integration.yml
     steps:
       - uses: actions/checkout@v4
         with: {path: nina-google-plugin}
