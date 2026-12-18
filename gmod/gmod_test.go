@@ -317,7 +317,8 @@ func setup(t *testing.T) (*G, *fake, *[]string) {
 	}
 	f.tools[CalendarURL+" list_events"] = func(a map[string]any) (any, error) {
 		return map[string]any{"events": []any{
-			map[string]any{"id": "e1", "summary": "Dentist", "location": "Str. Mare 1", "start": map[string]any{"dateTime": "2026-12-07T08:00:00Z"}},
+			map[string]any{"id": "e1", "summary": "Dentist", "location": "Str. Mare 1", "start": map[string]any{"dateTime": "2026-12-07T08:00:00Z"},
+				"end": map[string]any{"dateTime": "2026-12-07T09:00:00Z"}},
 			map[string]any{"id": "e2", "summary": "Holiday", "start": map[string]any{"date": "2026-12-08"}}}}, nil
 	}
 	f.tools[GmailURL+" search_threads"] = func(a map[string]any) (any, error) {
@@ -371,7 +372,9 @@ func TestItsToolsAnswerAsTheProcessDid(t *testing.T) {
 		{"nina_agenda_names", `{}`, `{"Lists":[{"ID":"L1","Name":"My Tasks"},{"ID":"L2","Name":"Groceries"}],"Calendars":[{"ID":"primary","Name":"Google Calendar"}]}`},
 		{"nina_agenda_items", `{"id":"L2"}`, `{"Items":["milk","bread"]}`},
 		{"nina_agenda_items", `{"id":"L1"}`, `{"Items":[]}`},
-		{"nina_agenda_events", `{"id":"primary","days":2}`, `{"Events":["Mon 10:00 Dentist (Str. Mare 1)","Tue (all day) Holiday"]}`},
+		{"nina_agenda_events", `{"id":"primary","days":2}`, `{"Events":["Mon 10:00 Dentist (Str. Mare 1)","Tue (all day) Holiday"],"Dated":[` +
+			`{"start":"2026-12-07T10:00:00+02:00","end":"2026-12-07T11:00:00+02:00","all_day":false,"summary":"Dentist","location":"Str. Mare 1"},` +
+			`{"start":"2026-12-08","end":"2026-12-09","all_day":true,"summary":"Holiday","location":""}]}`},
 		{"nina_agenda_event", `{"id":"primary","summary":"Tea","start":"2026-12-06 17:00:00","end":"2026-12-06 18:00:00"}`, `{}`},
 		{"nina_videos_search", `{"words":"cats","n":3}`, `{"videos":[{"id":"v1","title":"Cats \"live\"","channel":"Ch"}]}`},
 		{"nina_videos_playlist", `{"name":"morning music"}`, `{"id":"PLm","title":"morning music"}`},

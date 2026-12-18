@@ -108,7 +108,7 @@ module:                         # a WASM module in Nina's own process, on her co
       description: "Nina's agenda: a list's open items."
       input_schema: {"properties": {"id": {"description": "the list", "type": "string"}}, "required": ["id"], "type": "object"}
     - name: nina_agenda_events
-      description: "Nina's agenda: a calendar's coming events."
+      description: "Nina's agenda: a calendar's coming events: Events in words, Dated the same with start, end (RFC 3339 in her zone; all-day: dates, end exclusive) and all_day."
       input_schema: {"properties": {"days": {"description": "how many days", "type": "string"}, "id": {"description": "the calendar", "type": "string"}, "n": {"description": "how many", "type": "string"}}, "required": ["id"], "type": "object"}
     - name: nina_agenda_add
       description: "Nina's agenda: an item on a list (her rules decided it)."

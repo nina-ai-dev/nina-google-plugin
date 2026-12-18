@@ -94,6 +94,35 @@ const local = "2006-01-02T15:04:05" // Google's rule: local time, no offset, no 
 
 // Events: a calendar's events from now on, within the window, in words ("Mon 10:00 Dentist").
 func (g *G) Events(id string, window time.Duration, n int) ([]string, error) {
+	words, _, err := g.events(id, window, n)
+	return words, err
+}
+
+// Dated: an event with its date, for a screen that draws a calendar (her host's own Calendar panel): start and end as
+// Google gives them, an event with a time in RFC 3339 in her zone ("2026-12-07T10:00:00+02:00"), an all-day one as
+// its dates ("2026-12-08", the end the day after its last, Google's rule), all_day then true. Its JSON is built here
+// (no encoding/json in the module).
+type Dated struct {
+	Start, End, Summary, Location string
+	AllDay                        bool
+}
+
+func (d Dated) json() string {
+	b := q([]byte(`{"start":`), d.Start)
+	b = q(append(b, `,"end":`...), d.End)
+	b = append(b, `,"all_day":`...)
+	if d.AllDay {
+		b = append(b, "true"...)
+	} else {
+		b = append(b, "false"...)
+	}
+	b = q(append(b, `,"summary":`...), d.Summary)
+	b = q(append(b, `,"location":`...), d.Location)
+	return string(append(b, '}'))
+}
+
+// events: a calendar's events from now on (one going on included, as Google lists it), in words and dated.
+func (g *G) events(id string, window time.Duration, n int) ([]string, []Dated, error) {
 	now, zone := g.clock()
 	cal := ""
 	if id != "" && id != "primary" {
@@ -102,24 +131,37 @@ func (g *G) Events(id string, window time.Duration, n int) ([]string, error) {
 	r, err := g.call(g.CalendarURL, "list_events", obj("startTime", now.Format(local), "endTime", now.Add(window).Format(local),
 		"orderBy", "startTime", "pageSize=", strconv.Itoa(n), "timeZone", zone, "calendarId", cal))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var out []string
+	var dated []Dated
 	for k := 0; k < r.n("events") && k < n; k++ {
 		e := i("events", k)
 		at := r.s(e + ".start.date")
+		d := Dated{Summary: r.s(e + ".summary"), Location: r.s(e + ".location")}
 		if t, err := time.Parse(time.RFC3339, r.s(e+".start.dateTime")); err == nil {
 			at = t.In(now.Location()).Format("Mon 15:04")
+			d.Start = t.In(now.Location()).Format(time.RFC3339)
+			if t, err := time.Parse(time.RFC3339, r.s(e+".end.dateTime")); err == nil {
+				d.End = t.In(now.Location()).Format(time.RFC3339)
+			}
 		} else if t, err := time.Parse("2006-01-02", at); err == nil {
 			at = t.Format("Mon") + " (all day)"
+			d.Start, d.AllDay = r.s(e+".start.date"), true
+			if d.End = r.s(e + ".end.date"); d.End == "" {
+				d.End = t.AddDate(0, 0, 1).Format("2006-01-02")
+			}
 		}
 		s := at + " " + r.s(e+".summary")
 		if l := r.s(e + ".location"); l != "" {
 			s += " (" + l + ")"
 		}
 		out = append(out, s)
+		if d.Start != "" {
+			dated = append(dated, d)
+		}
 	}
-	return out, nil
+	return out, dated, nil
 }
 
 // CreateEvent: an event in a calendar (start and end local "2006-01-02 15:04:05").
