@@ -15,6 +15,7 @@ type G struct {
 	CalendarURL, TasksURL, GmailURL, SearchURL, DriveURL, DocsURL, YouTubeURL, PhotosURL, PickerURL, PeopleURL string
 	CalendarAPI                                                                                                string            // Google Calendar's own API: her calendar's id and zone, for its embed (EmbedURL)
 	embed                                                                                                      string            // her calendar's embed, once known
+	calName                                                                                                    string            // her calendar's name, once known (CalendarName)
 	Calendar, List                                                                                             string            // what her tools read and write (its settings)
 	YouTubeKey                                                                                                 string            // its settings' youtube_key, else youtube.key in its data folder
 	Playlists                                                                                                  map[string]string // her own: name → id
@@ -191,6 +192,30 @@ func (g *G) EmbedURL() (string, error) {
 		u += "&ctz=" + esc(tz)
 	}
 	return u, nil
+}
+
+// CalendarName: her calendar's name as Google's own page heads it (the user, 2026-12-18: "show her name" under her
+// Calendar panel, as the embed's foot did): the name given it (its override, else its summary); a calendar named only by
+// its address, the account's own name (People: names); neither read: "Google Calendar". Read once.
+func (g *G) CalendarName() string {
+	if g.calName != "" {
+		return g.calName
+	}
+	name := ""
+	if r, err := g.api("GET", g.CalendarAPI+"/users/me/calendarList/"+esc(or(g.Calendar, "primary")), nil); err == nil {
+		name = strings.TrimSpace(or(r.s("summaryOverride"), r.s("summary")))
+	}
+	if name == "" || strings.Contains(name, "@") {
+		name = ""
+		if r, err := g.api("GET", g.PeopleURL+"/people/me?personFields=names", nil); err == nil && r.n("names") > 0 {
+			name = strings.TrimSpace(r.s(i("names", 0) + ".displayName"))
+		}
+	}
+	if name == "" {
+		return "Google Calendar" // not kept: read again next time
+	}
+	g.calName = name
+	return name
 }
 
 // ---- its tools: her tasks' (google_*) and hers (nina_*: her agenda, mail, screen and albums), as its process had
@@ -753,7 +778,7 @@ func (g *G) tool(name string, arg, raw func(string) string, num func(string, int
 			b = append(b, obj("ID", l.ID, "Name", l.Title)...)
 		}
 		b = append(b, `],"Calendars":[`...)
-		b = append(b, obj("ID", or(g.Calendar, "primary"), "Name", "Google Calendar")...)
+		b = append(b, obj("ID", or(g.Calendar, "primary"), "Name", g.CalendarName())...)
 		b = append(b, ']')
 		if err != nil {
 			b = append(b, `,"Unreached":`...)

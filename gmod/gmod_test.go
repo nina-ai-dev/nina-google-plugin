@@ -1124,3 +1124,40 @@ func TestHerTasksPanelsTools(t *testing.T) {
 		}
 	}
 }
+
+// Her calendar's name under her Calendar panel, as Google's embed heads it (the user, 2026-12-18: "show her name"): the
+// name given the calendar; a calendar named only by its address, the account's own name. CONTROL: neither read, "Google
+// Calendar", and read again the next time.
+func TestHerCalendarsNameIsGoogles(t *testing.T) {
+	cal, me := `{"id":"pero@example.org","summary":"Invented Pero"}`, `{"names":[{"displayName":"Invented Owner"}]}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/calapi/users/me/calendarList/primary":
+			w.Write([]byte(cal))
+		case "/people/people/me":
+			w.Write([]byte(me))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	for _, c := range []struct{ cal, me, want string }{
+		{`{"id":"pero@example.org","summary":"Invented Pero"}`, me, "Invented Pero"},
+		{`{"id":"pero@example.org","summary":"pero@example.org","summaryOverride":"Invented Home"}`, me, "Invented Home"},
+		{`{"id":"pero@example.org","summary":"pero@example.org"}`, me, "Invented Owner"},
+		{`{"id":"pero@example.org","summary":"pero@example.org"}`, `{}`, "Google Calendar"},
+	} {
+		g, _, _ := setup(t)
+		g.CalendarAPI, g.PeopleURL = srv.URL+"/calapi", srv.URL+"/people"
+		cal, me = c.cal, c.me
+		if got := g.CalendarName(); got != c.want {
+			t.Errorf("%s / %s: %q, want %q", c.cal, c.me, got, c.want)
+		}
+		if c.want == "Google Calendar" {
+			me = `{"names":[{"displayName":"Invented Later"}]}`
+			if got := g.CalendarName(); got != "Invented Later" {
+				t.Errorf("CONTROL: not read again: %q", got)
+			}
+		}
+	}
+}
