@@ -94,7 +94,7 @@ const local = "2006-01-02T15:04:05" // Google's rule: local time, no offset, no 
 
 // Events: a calendar's events from now on, within the window, in words ("Mon 10:00 Dentist").
 func (g *G) Events(id string, window time.Duration, n int) ([]string, error) {
-	words, _, err := g.events(id, window, n)
+	words, _, err := g.events(id, "", window, n)
 	return words, err
 }
 
@@ -121,9 +121,17 @@ func (d Dated) json() string {
 	return string(append(b, '}'))
 }
 
-// events: a calendar's events from now on (one going on included, as Google lists it), in words and dated.
-func (g *G) events(id string, window time.Duration, n int) ([]string, []Dated, error) {
+// events: a calendar's events from now on (one going on included, as Google lists it), in words and dated; from (a
+// date, YYYY-MM-DD, her zone): from that day's start instead (a week of her Calendar panel, a past one too).
+func (g *G) events(id, from string, window time.Duration, n int) ([]string, []Dated, error) {
 	now, zone := g.clock()
+	if from != "" {
+		d, err := time.ParseInLocation("2006-01-02", from, now.Location())
+		if err != nil {
+			return nil, nil, errors.New(strconv.Quote(from) + ": from is a date, YYYY-MM-DD")
+		}
+		now = d
+	}
 	cal := ""
 	if id != "" && id != "primary" {
 		cal = id

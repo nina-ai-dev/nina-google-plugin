@@ -375,6 +375,8 @@ func TestItsToolsAnswerAsTheProcessDid(t *testing.T) {
 		{"nina_agenda_events", `{"id":"primary","days":2}`, `{"Events":["Mon 10:00 Dentist (Str. Mare 1)","Tue (all day) Holiday"],"Dated":[` +
 			`{"start":"2026-12-07T10:00:00+02:00","end":"2026-12-07T11:00:00+02:00","all_day":false,"summary":"Dentist","location":"Str. Mare 1"},` +
 			`{"start":"2026-12-08","end":"2026-12-09","all_day":true,"summary":"Holiday","location":""}]}`},
+		{"nina_agenda_events", `{"id":"primary","from":"2026-11-30","days":7,"n":50}`, `{"Events":[`}, // a week of her Calendar panel, a past one
+		{"nina_agenda_events", `{"id":"primary","from":"30.11.2026"}`, `error: nina_agenda_events: "30.11.2026": from is a date, YYYY-MM-DD`},
 		{"nina_agenda_event", `{"id":"primary","summary":"Tea","start":"2026-12-06 17:00:00","end":"2026-12-06 18:00:00"}`, `{}`},
 		{"nina_videos_search", `{"words":"cats","n":3}`, `{"videos":[{"id":"v1","title":"Cats \"live\"","channel":"Ch"}]}`},
 		{"nina_videos_playlist", `{"name":"morning music"}`, `{"id":"PLm","title":"morning music"}`},
@@ -396,6 +398,7 @@ func TestItsToolsAnswerAsTheProcessDid(t *testing.T) {
 	}
 	calls := strings.Join(f.calls, "\n")
 	for _, want := range []string{
+		`list_events {"startTime":"2026-11-30T00:00:00","endTime":"2026-12-07T00:00:00","orderBy":"startTime","pageSize":50,"timeZone":"Europe/Bucharest"}`,                 // from a day's start
 		`list_events {"startTime":"2026-12-05T16:30:00","endTime":"2026-12-09T00:00:00","orderBy":"startTime","pageSize":50,"timeZone":"Europe/Bucharest"} Bearer at1 true`, // whole days: to the end of the third day ahead
 		`create_event {"summary":"Tea","startTime":"2026-12-06T17:00:00","endTime":"2026-12-06T18:00:00","notificationLevel":"NONE","timeZone":"Europe/Bucharest","description":"(set by Nina)"}`,
 		`list_tasks {"filter":{"taskListId":"L2","state":"UNCOMPLETED"},"pageSize":100}`, // its settings' list, by title

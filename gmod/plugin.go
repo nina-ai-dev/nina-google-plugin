@@ -773,7 +773,7 @@ func (g *G) tool(name string, arg, raw func(string) string, num func(string, int
 	case "nina_agenda_events":
 		// Events: in words, as her voice's agenda says them; Dated: the same events with their dates, for a screen that
 		// draws a week (her host's Calendar panel: one call, no reading dates back out of weekdays)
-		ev, dated, err := g.events(arg("id"), time.Duration(max(1, min(num("days", 7), 60)))*24*time.Hour, max(1, min(num("n", 20), 50)))
+		ev, dated, err := g.events(arg("id"), arg("from"), time.Duration(max(1, min(num("days", 7), 60)))*24*time.Hour, max(1, min(num("n", 20), 50)))
 		if err != nil {
 			return "", err
 		}
