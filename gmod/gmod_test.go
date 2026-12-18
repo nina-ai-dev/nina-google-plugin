@@ -1207,3 +1207,28 @@ func TestANameIsAPickOfTheirAddresses(t *testing.T) {
 		t.Errorf("CONTROL: an address said aloud: %q %v", got, err)
 	}
 }
+
+// Her lines never carry Google's error (her screens show them: the user, 2026-12-18, "we don't need API error in the
+// user interface"): a read that failed is "not read just now", its error in her log. CONTROL: a read that works is
+// told as before.
+func TestHerLinesCarryNoGoogleError(t *testing.T) {
+	g, f, _ := setup(t)
+	f.tools[CalendarURL+" list_events"] = func(map[string]any) (any, error) {
+		return nil, errors.New("Post: dial tcp: lookup calendarmcp.googleapis.com: no such host")
+	}
+	var cal string
+	for _, l := range g.Lines() {
+		if l[0] == "google_calendar" {
+			cal = l[1]
+		}
+		if strings.Contains(l[1], "no such host") || strings.Contains(l[1], "dial tcp") {
+			t.Errorf("Google's error in her line: %q", l[1])
+		}
+	}
+	if cal != "calendar: not read just now" {
+		t.Errorf("the calendar's line: %q", cal)
+	}
+	if !strings.Contains(strings.Join(f.logs, "\n"), "no such host") {
+		t.Errorf("the error not in her log: %v", f.logs)
+	}
+}

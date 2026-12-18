@@ -96,6 +96,13 @@ func (g *G) told(now time.Time) { g.check.tell(now, g.H.Tell, g.H.Log) }
 
 // ---- her world's lines: the next events, the open tasks, the unread mail
 
+// notRead: a line for what was not read just now, in her words (her screens show these lines: the user, 2026-12-18,
+// "we don't need API error in the user interface"); Google's error goes to her log.
+func (g *G) notRead(what string, err error) string {
+	g.H.Log("google " + what + " not read: " + err.Error())
+	return what + ": not read just now"
+}
+
 // Lines are what she is told now: key → line, in order.
 func (g *G) Lines() [][2]string {
 	if _, err := g.token(); err != nil {
@@ -105,7 +112,7 @@ func (g *G) Lines() [][2]string {
 	out := [][2]string{{"google", "google: signed in (Calendar and Tasks)"}}
 	ev, calErr := g.Events(g.Calendar, 48*time.Hour, 8)
 	if err := calErr; err != nil {
-		out = append(out, [2]string{"google_calendar", "calendar: not read (" + err.Error() + ")"})
+		out = append(out, [2]string{"google_calendar", g.notRead("calendar", err)})
 	} else if len(ev) == 0 {
 		out = append(out, [2]string{"google_calendar", "calendar: nothing in the next two days"})
 	} else {
@@ -113,7 +120,7 @@ func (g *G) Lines() [][2]string {
 	}
 	ts, taskErr := g.Tasks(g.List)
 	if err := taskErr; err != nil {
-		out = append(out, [2]string{"google_tasks", "tasks: not read (" + err.Error() + ")"})
+		out = append(out, [2]string{"google_tasks", g.notRead("tasks", err)})
 	} else if len(ts) == 0 {
 		out = append(out, [2]string{"google_tasks", "tasks: none open"})
 	} else {
@@ -137,7 +144,7 @@ func (g *G) Lines() [][2]string {
 	case err != nil && strings.Contains(err.Error(), "insufficient authentication scopes"):
 		out = append(out, [2]string{"google_mail", "mail: Gmail not in her Google sign-in yet"})
 	case err != nil:
-		out = append(out, [2]string{"google_mail", "mail: not read (" + err.Error() + ")"})
+		out = append(out, [2]string{"google_mail", g.notRead("mail", err)})
 	case len(ms) == 0:
 		out = append(out, [2]string{"google_mail", "mail: nothing unread in the inbox"})
 	default:
