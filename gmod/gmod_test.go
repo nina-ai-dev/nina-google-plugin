@@ -512,7 +512,7 @@ func TestHerDeedsOnTheDesk(t *testing.T) {
 			"no one invited: several events have those words: Dentist (2026-12-07 10:00); Holiday (2026-12-08). Ask the person which one, then call again with its day (day YYYY-MM-DD)"},
 		{"google_calendar_invite", `{"event":"i","day":"2026-12-08","emails":"ana@example.org"}`, "invited to Holiday (2026-12-08): ana@example.org"},
 		{"google_calendar_invite", `{"event":"yoga","emails":"ana@example.org"}`, `no one invited: no event with "yoga" in the next 60 days`},
-		{"google_calendar_invite", `{"event":"dentist","emails":"Ana"}`, `error: google_calendar_invite: "Ana" is not an address`},
+		{"google_calendar_invite", `{"event":"dentist","emails":"Ana"}`, `{"choose":{"pick":{"channel":"by_mail","subject":"person"},"options":[{"id":"g-`},
 		{"google_calendar_invite", `{"event":"dentist"}`, "error: google_calendar_invite: emails:"},
 		{"google_doc_write", `{"title":"Packing list","text":"socks\ntea"}`, "written in the person's Drive: Packing list\n  id n1\n  https://docs/n1"},
 		{"google_doc_write", `{"title":"Packing list"}`, "error: google_doc_write: title and text"},
@@ -1159,5 +1159,51 @@ func TestHerCalendarsNameIsGoogles(t *testing.T) {
 				t.Errorf("CONTROL: not read again: %q", got)
 			}
 		}
+	}
+}
+
+// A name where an address goes is the person's to choose among the addresses the book has for it (a pick: nina-live
+// core/pick.go asks her rules): a choose that says pick by_mail, each option the call's list with one address in the
+// name's place; one address is a pick of one, no one a pick of none. CONTROLS: nothing is drafted, invited or shared
+// before the choice; an address said aloud ("ana at example dot org") is an address, not a name.
+func TestANameIsAPickOfTheirAddresses(t *testing.T) {
+	g, f, _ := setup(t)
+	drafted := 0
+	f.tools[GmailURL+" create_draft"] = func(map[string]any) (any, error) { drafted++; return map[string]any{"id": "dr1"}, nil }
+	type pick struct {
+		Choose struct {
+			What    string
+			Pick    struct{ Channel, Subject string }
+			Options []struct {
+				ID, Label, Detail string
+				Args              map[string]string
+			}
+		}
+	}
+	of := func(name, args string) pick {
+		t.Helper()
+		got, err := g.Tool(name, []byte(args))
+		var p pick
+		if err != nil || json.Unmarshal([]byte(got), &p) != nil || p.Choose.Pick.Channel != "by_mail" || p.Choose.Pick.Subject != "person" {
+			t.Fatalf("%s %s: not a pick: %q %v", name, args, got, err)
+		}
+		return p
+	}
+	if p := of("nina_mail_draft", `{"to":"Example","body":"Hi"}`); len(p.Choose.Options) != 2 || p.Choose.Options[0].Args["to"] == p.Choose.Options[1].Args["to"] ||
+		!strings.Contains(p.Choose.What, "which address of Example") {
+		t.Errorf("several: %+v", p)
+	}
+	if p := of("google_calendar_invite", `{"event":"dentist","emails":"bo@example.org, Pat"}`); len(p.Choose.Options) != 1 ||
+		p.Choose.Options[0].Args["emails"] != "bo@example.org, pat.rivers@gmail.com" {
+		t.Errorf("one, in a list: %+v", p)
+	}
+	if p := of("google_doc_share", `{"id":"n1","email":"Zed"}`); len(p.Choose.Options) != 0 {
+		t.Errorf("no one: %+v", p)
+	}
+	if drafted != 0 || strings.Contains(strings.Join(f.calls, "\n"), "share_file") || strings.Contains(strings.Join(f.calls, "\n"), "patch") {
+		t.Errorf("CONTROL: done before the choice: drafted %d, %v", drafted, f.calls)
+	}
+	if got, err := g.Tool("google_calendar_invite", []byte(`{"event":"holiday","emails":"ana at example dot org"}`)); err != nil || !strings.HasPrefix(got, "invited to Holiday") {
+		t.Errorf("CONTROL: an address said aloud: %q %v", got, err)
 	}
 }

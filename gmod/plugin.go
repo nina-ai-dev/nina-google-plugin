@@ -461,6 +461,9 @@ func (g *G) tool(name string, arg, raw func(string) string, num func(string, int
 		if len(said) == 0 {
 			return "", errors.New("emails: the address of each one invited")
 		}
+		if c, ok := g.pick(said, "emails", "whom to invite"); ok { // a name: which of their addresses is the person's (a pick)
+			return c, nil
+		}
 		if err := addresses(said); err != nil {
 			return "", err
 		}
@@ -537,7 +540,7 @@ func (g *G) tool(name string, arg, raw func(string) string, num func(string, int
 		return "in the Drive trash: " + id + " (the person can bring it back from Drive's trash within 30 days)", nil
 	case "google_doc_share":
 		id, email, role := arg("id"), normAddr(arg("email")), strings.ToLower(or(arg("role"), "reader"))
-		if id == "" || !strings.Contains(email, "@") {
+		if id == "" || email == "" { // a name is a pick of their addresses (below); anything else, the book's check
 			return "", errors.New("id and email: the document's id and the address of the one it is shared with")
 		}
 		switch role {
@@ -547,6 +550,9 @@ func (g *G) tool(name string, arg, raw func(string) string, num func(string, int
 			return "", errors.New("leave to change a document is not Nina's to give: the person gives it in Drive themselves; she shares to read or to comment")
 		default:
 			return "", errors.New("role: reader or commenter")
+		}
+		if c, ok := g.pick([]string{arg("email")}, "email", "whom to share it with"); ok { // a name: which of their addresses is the person's (a pick)
+			return c, nil
 		}
 		if err := addresses([]string{email}); err != nil {
 			return "", err
@@ -589,7 +595,8 @@ func (g *G) tool(name string, arg, raw func(string) string, num func(string, int
 			out = append(out, contactWords(c)+" ("+c.Source+")")
 		}
 		text := "the person's contacts that answer to " + strconv.Quote(words) + ":\n" + strings.Join(out, "\n") +
-			"\nWhen more than one, ask the person which; use the address as it is here."
+			"\nTo write to one of them, give the deed their name as the person said it: when they have more than one " +
+			"address, the person is shown them and chooses. Never choose an address for them."
 		if len(out) == 0 {
 			text = "no one in the person's contacts answers to " + strconv.Quote(words) + ": she sends to no one outside them; " +
 				"the person adds them to their Google contacts first. Never make an address up"
@@ -755,6 +762,9 @@ func (g *G) tool(name string, arg, raw func(string) string, num func(string, int
 		said := addressesOf(arg("to"))
 		if len(said) == 0 && arg("reply_to") == "" {
 			return "", errors.New("to: who it is for, or reply_to: the message it answers")
+		}
+		if c, ok := g.pick(said, "to", "whom the mail is for"); ok { // a name: which of their addresses is the person's (a pick)
+			return c, nil
 		}
 		if err := addresses(said); err != nil {
 			return "", err
