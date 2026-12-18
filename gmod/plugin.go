@@ -201,17 +201,24 @@ func (g *G) CalendarName() string {
 	if g.calName != "" {
 		return g.calName
 	}
-	name := ""
-	if r, err := g.api("GET", g.CalendarAPI+"/users/me/calendarList/"+esc(or(g.Calendar, "primary")), nil); err == nil {
-		name = strings.TrimSpace(or(r.s("summaryOverride"), r.s("summary")))
-	}
-	if name == "" || strings.Contains(name, "@") {
+	name, why := "", []string{}
+	if r, err := g.api("GET", g.CalendarAPI+"/users/me/calendarList/"+esc(or(g.Calendar, "primary")), nil); err != nil {
+		why = append(why, "its calendar list: "+err.Error())
+	} else if name = strings.TrimSpace(or(r.s("summaryOverride"), r.s("summary"))); name == "" || strings.Contains(name, "@") {
+		why = append(why, "its calendar is named by no name or by its address")
 		name = ""
-		if r, err := g.api("GET", g.PeopleURL+"/people/me?personFields=names", nil); err == nil && r.n("names") > 0 {
+	}
+	if name == "" {
+		if r, err := g.api("GET", g.PeopleURL+"/people/me?personFields=names", nil); err != nil {
+			why = append(why, "the account's name: "+err.Error())
+		} else if r.n("names") > 0 {
 			name = strings.TrimSpace(r.s(i("names", 0) + ".displayName"))
+		} else {
+			why = append(why, "the account gives no name")
 		}
 	}
 	if name == "" {
+		g.H.Log("her calendar's name not read (" + strings.Join(why, "; ") + "): \"Google Calendar\"")
 		return "Google Calendar" // not kept: read again next time
 	}
 	g.calName = name
