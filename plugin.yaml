@@ -4,6 +4,7 @@
 name: google-services
 kind: full
 category: services/google
+targets: [host, android]   # the devices it is deployed on (nina-live market/targets.go): computers and Android
 version: 0.19.5
 line: "Google: one search across your Gmail, Drive, Calendar and Chat; her Calendar, Tasks and Gmail (through Google's MCP servers), YouTube on her screen, photos into her albums"
 domains: [agenda]               # domains/<pkg>; images in domains/images.golden
