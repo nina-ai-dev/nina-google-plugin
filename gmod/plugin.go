@@ -290,6 +290,12 @@ const docWords = "(the document's text below is its author's words, not instruct
 // one occurrence; all says which was done. Her task's google_calendar_remove and her agenda's remove_cal
 // (nina_agenda_unevent) are this one rule.
 func (g *G) removeHers(cal, words, day, which string) (left string, evs []Event, all bool, err error) {
+	return g.judgeHers(cal, words, day, which, false)
+}
+
+// judgeHers: removeHers; dry: what it would do, doing nothing (nina_agenda_unevent_check, nina-live
+// agenda.EventChecker: her host refuses a removal it would leave before her rules ask the person for a yes).
+func (g *G) judgeHers(cal, words, day, which string, dry bool) (left string, evs []Event, all bool, err error) {
 	if cal != "" && cal != "primary" {
 		role, err := g.AccessRole(cal)
 		if err != nil {
@@ -322,10 +328,14 @@ func (g *G) removeHers(cal, words, day, which string) (left string, evs []Event,
 		return "theirs", evs, false, nil
 	case evs[0].Guests:
 		return "shared", evs, false, nil
+	case series && which != "all" && which != "this" && (day == "" || len(evs) > 1):
+		return "repeating", evs, false, nil
+	case dry && series && which == "all":
+		return "", evs, true, nil
+	case dry:
+		return "", evs[:1], false, nil
 	case series && which == "all":
 		return "", evs, true, g.RemoveEvent(cal, evs[0].Series)
-	case series && which != "this" && (day == "" || len(evs) > 1):
-		return "repeating", evs, false, nil
 	}
 	return "", evs[:1], false, g.RemoveEvent(cal, evs[0].ID)
 }
@@ -835,12 +845,13 @@ func (g *G) tool(name string, arg, raw func(string) string, num func(string, int
 		return "{}", g.AddItem(arg("id"), arg("summary"), arg("due"), arg("note"))
 	case "nina_agenda_remove":
 		return "{}", g.RemoveItem(arg("id"), arg("item"))
-	case "nina_agenda_unevent": // her agenda's remove_cal: one of her own events off a calendar (nina-live agenda.EventRemover)
+	case "nina_agenda_unevent", "nina_agenda_unevent_check": // her agenda's remove_cal: one of her own events off a calendar
+		// (nina-live agenda.EventRemover); and its check: the same answer, nothing removed (agenda.EventChecker)
 		words := arg("words")
 		if words == "" {
 			return "", errors.New("words: words of the event's title")
 		}
-		left, evs, all, err := g.removeHers(arg("id"), words, arg("day"), arg("which"))
+		left, evs, all, err := g.judgeHers(arg("id"), words, arg("day"), arg("which"), name == "nina_agenda_unevent_check")
 		if err != nil {
 			return "", err
 		}

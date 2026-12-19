@@ -649,6 +649,13 @@ func TestHerAgendaTakesOnlyHerOwnEventOff(t *testing.T) {
 		{`{"id":"primary","words":"yoga"}`, `{"left":"unclear"}`},
 		{`{"id":"primary"}`, "error: nina_agenda_unevent: words: words of the event's title"},
 	} {
+		chk, err := g.Tool("nina_agenda_unevent_check", []byte(c.args)) // its check first: the same answer, nothing removed
+		if err != nil {
+			chk = "error: " + strings.Replace(err.Error(), "nina_agenda_unevent_check", "nina_agenda_unevent", 1)
+		}
+		if chk != c.want {
+			t.Errorf("nina_agenda_unevent_check %s:\n got %q\nwant %q", c.args, chk, c.want)
+		}
 		got, err := g.Tool("nina_agenda_unevent", []byte(c.args))
 		if err != nil {
 			got = "error: " + err.Error()
@@ -878,6 +885,13 @@ func TestRemovingHerEventAsGoogleAnswersIt(t *testing.T) {
 		{`{"id":"primary","words":"yoga","day":"2026-12-08"}`, `{"event":"Yoga (2026-12-08 09:00)","scope":"one"}`},
 		{`{"id":"mine@group.calendar.google.com","words":"yoga","which":"all"}`, `{"event":"Yoga (2026-12-08 09:00); Yoga (2026-12-15 09:00)","scope":"all"}`},
 	} {
+		chk, err := g.Tool("nina_agenda_unevent_check", []byte(c.args)) // its check first: the same answer, nothing removed
+		if err != nil {
+			chk = "error: " + strings.Replace(err.Error(), "nina_agenda_unevent_check", "nina_agenda_unevent", 1)
+		}
+		if chk != c.want {
+			t.Errorf("nina_agenda_unevent_check %s:\n got %q\nwant %q", c.args, chk, c.want)
+		}
 		got, err := g.Tool("nina_agenda_unevent", []byte(c.args))
 		if err != nil {
 			got = "error: " + err.Error()
