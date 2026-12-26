@@ -19,6 +19,7 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const (
@@ -215,12 +216,17 @@ func (g *G) tellStaff() {
 		return
 	}
 	g.visitor.asked++
-	goal := "A visitor has just signed the visitor form at reception. Send one short, polite message to the group \"" +
-		g.visitor.group + "\" saying that a visitor is in the house, so everyone is courteous and welcoming. " +
-		"Do not name the visitor or say anything about the form or what they wrote; nothing else is to be done."
+	now, _ := g.clock()
+	goal := "Send this message, exactly as written, to the group \"" + g.visitor.group + "\": \"" + staffLine(now) +
+		"\" Nothing else is to be done."
 	if err := g.H.Tell("plugin_task", obj("id", "visitor-"+strconv.Itoa(g.visitor.asked), "goal", goal)); err != nil {
 		g.H.Log("visitor form: the staff group not told: " + err.Error())
 	}
+}
+
+// staffLine: the group's message, as the office wants it: plain, the time, never who.
+func staffLine(now time.Time) string {
+	return "Visitor arrived at " + now.Format("15:04") + ". Please be polite."
 }
 
 // answered: her quiet task's answer (POST /nina/answer): its outcome in the log, never the message's words.

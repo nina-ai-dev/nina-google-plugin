@@ -273,7 +273,7 @@ func TestTheCardSignsAndForgets(t *testing.T) {
 		t.Fatalf("the PDF into the visitors folder %q, the Doc deleted %d", d.patched, d.deleted)
 	}
 	task := f.told[len(f.told)-1]
-	if !strings.HasPrefix(task, "plugin_task ") || !strings.Contains(task, `\"Office\"`) || !strings.Contains(task, "visitor is in the house") {
+	if !strings.HasPrefix(task, "plugin_task ") || !strings.Contains(task, `\"Office\"`) || !strings.Contains(task, `\"Visitor arrived at 15:52. Please be polite.\"`) {
 		t.Fatalf("her task to tell the staff group: %q", task)
 	}
 	fs, _ = json.Marshal(ui(t, g, "GET", "/ui/visitor", "")["fields"])
