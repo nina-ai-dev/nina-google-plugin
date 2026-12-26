@@ -160,6 +160,7 @@ config:                         # her Settings' card for this plugin (strings; N
   - {key: playlists, label: "Her playlists", kind: text, help: "her own by name, Name=ID, comma separated (unlisted ones too)"}
   - {key: calendar, label: "The calendar", kind: text, help: "the calendar she reads and writes (default primary: your own)"}
   - {key: list, label: "The task list", kind: text, help: "the task list she reads and writes, its title (default your first)"}
-  - {key: visitor_template, label: "Visitor form (beta): its template", kind: text, help: "a Google Doc's link: the office's form, each {{name}}, {{organisation}} or other {{word}} a field the visitor fills in, {{date}} and {{time}} hers, the pen at {{signature}} (else at its end); empty: no visitor form"}
-  - {key: visitor_folder, label: "Visitor form (beta): signed forms go to", kind: text, help: "a Drive folder's id that Nina made (empty: she makes Visitor forms at the first signing); Drive keeps them under the office's own rules"}
+  - {key: visitor_template, label: "Visitor form (beta): its template", kind: text, help: "empty: the Google Doc \"Visitor form\" in her Drive's folder \"Nina\"; or a Doc's link. Each {{name}}, {{organisation}} or other {{word}} is a field the visitor fills in, {{date}} and {{time}} hers, the pen at {{signature}} (else at its end)"}
+  - {key: visitor_folder, label: "Visitor form (beta): signed forms go to", kind: text, help: "empty: her Drive's folder \"Visitors\", which she makes at the first signing; or the id of a folder she made. Drive keeps them under the office's own rules"}
+  - {key: visitor_group, label: "Visitor form (beta): tell this group", kind: text, help: "a chat group of hers (WhatsApp): after each signing she tells it, politely, that a visitor is in the house; never who. Empty: nobody is told"}
 web: web/cards.json             # her screens' Agenda tab, Home cards, videos and photos (nina-live docs/design/plugin-cards.md)

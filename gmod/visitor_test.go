@@ -2,7 +2,10 @@ package gmod
 
 import (
 	"encoding/json"
-	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -106,25 +109,103 @@ func TestTemplateIDs(t *testing.T) {
 	}
 }
 
-// visitorSetup: the plugin with the form's settings, its Drive half faked: the template's HTML, and what it kept.
-func visitorSetup(t *testing.T, cfg string) (*G, *fake, *[][3]string) {
-	f := &fake{t: t, env: map[string]string{"NINA_PLUGIN_CONFIG": cfg}, now: at, files: map[string]string{}}
-	g := New(f)
-	kept := &[][3]string{}
-	g.visitor.exportHTML = func(id string) (string, error) {
-		if id != "1AbC_dEf-123456789" {
-			t.Fatalf("exported %q", id)
-		}
-		return template, nil
-	}
-	g.visitor.keepPDF = func(html, name, folder string) error {
-		*kept = append(*kept, [3]string{html, name, folder})
-		return nil
-	}
-	return g, f, kept
+// drive: a fake of Drive's REST for the visitor form: the Nina collection (a folder "Nina" with the Doc "Visitor
+// form"), the visitors folder (made at the first signing), the Doc made from HTML, its PDF, the PDF's place, the
+// Doc's delete. Every call is seen in order; fail names a step that answers 500.
+type drive struct {
+	t                 *testing.T
+	seen              []string
+	nina, visitors    bool   // the folder "Nina" with its template; the visitors folder made
+	fail              string // "pdf", "doc", "delete"
+	uploaded, patched string // the HTML sent as the Doc; the PDF's PATCH (query and body)
+	docs, deleted     int
 }
 
-const visitorCfg = `{"visitor_template": "https://docs.google.com/document/d/1AbC_dEf-123456789/edit", "visitor_folder": "F1"}`
+func (d *drive) server() *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		q := r.URL.Query()
+		step := r.Method + " " + r.URL.Path
+		d.seen = append(d.seen, step)
+		if r.Header.Get("Authorization") != "Bearer at-1" {
+			w.WriteHeader(401)
+			return
+		}
+		js := func(v string) { w.Header().Set("Content-Type", "application/json"); io.WriteString(w, v) }
+		switch {
+		case step == "GET /files" && strings.Contains(q.Get("q"), "name = 'Nina'"):
+			if d.nina {
+				js(`{"files":[{"id":"NINA"}]}`)
+			} else {
+				js(`{"files":[]}`)
+			}
+		case step == "GET /files" && strings.Contains(q.Get("q"), "name = 'Visitor form'") && strings.Contains(q.Get("q"), "'NINA' in parents"):
+			js(`{"files":[{"id":"TPL0123456"}]}`)
+		case step == "GET /files" && strings.Contains(q.Get("q"), "key='nina' and value='visitors'"):
+			if d.visitors {
+				js(`{"files":[{"id":"VIS"}]}`)
+			} else {
+				js(`{"files":[]}`)
+			}
+		case step == "POST /files":
+			if !strings.Contains(string(b), `"name":"Visitors"`) || !strings.Contains(string(b), `"nina":"visitors"`) {
+				d.t.Errorf("the visitors folder made as %s", b)
+			}
+			d.visitors = true
+			js(`{"id":"VIS"}`)
+		case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/export") && q.Get("mimeType") == "text/html":
+			if r.URL.Path != "/files/1AbC_dEf-123456789/export" && r.URL.Path != "/files/TPL0123456/export" {
+				d.t.Errorf("exported %s", r.URL.Path)
+			}
+			io.WriteString(w, template)
+		case step == "POST /upload/files" && q.Get("uploadType") == "multipart":
+			if d.fail == "doc" {
+				w.WriteHeader(500)
+				return
+			}
+			d.docs++
+			d.uploaded = string(b)
+			js(`{"id":"DOC1"}`)
+		case step == "GET /files/DOC1/export" && q.Get("mimeType") == "application/pdf":
+			if d.fail == "pdf" {
+				w.WriteHeader(500)
+				return
+			}
+			io.WriteString(w, "%PDF-1.4 fake")
+		case step == "POST /upload/files" && q.Get("uploadType") == "media":
+			if string(b) != "%PDF-1.4 fake" || r.Header.Get("Content-Type") != "application/pdf" {
+				d.t.Errorf("the PDF uploaded as %q %q", r.Header.Get("Content-Type"), b)
+			}
+			js(`{"id":"PDF1","parents":["ROOT"]}`)
+		case step == "PATCH /files/PDF1":
+			d.patched = r.URL.RawQuery + " " + string(b)
+			js(`{"id":"PDF1"}`)
+		case step == "DELETE /files/DOC1":
+			if d.fail == "delete" {
+				w.WriteHeader(500)
+				return
+			}
+			d.deleted++
+			w.WriteHeader(204)
+		default:
+			d.t.Errorf("an unexpected call: %s ?%s", step, r.URL.RawQuery)
+			w.WriteHeader(404)
+		}
+	}))
+}
+
+// visitorSetup: the plugin with the form's settings, on the fake Drive.
+func visitorSetup(t *testing.T, cfg string) (*G, *fake, *drive) {
+	f := &fake{t: t, env: map[string]string{"NINA_PLUGIN_CONFIG": cfg}, now: at, files: map[string]string{}, access: "at-1"}
+	d := &drive{t: t, nina: true}
+	s := d.server()
+	t.Cleanup(s.Close)
+	g := New(f)
+	g.DriveAPI, g.DriveUploadAPI = s.URL, s.URL+"/upload"
+	return g, f, d
+}
+
+const visitorCfg = `{"visitor_template": "https://docs.google.com/document/d/1AbC_dEf-123456789/edit", "visitor_group": "Office"}`
 
 func ui(t *testing.T, g *G, method, path, body string) map[string]any {
 	t.Helper()
@@ -136,20 +217,33 @@ func ui(t *testing.T, g *G, method, path, body string) map[string]any {
 	return m
 }
 
-func TestTheFormIsOffUntilItsTemplate(t *testing.T) {
+func TestTheFormIsOffWithoutItsTemplate(t *testing.T) {
+	// no link set and no folder "Nina" in her Drive; a link that is no Doc's is as none
 	for _, cfg := range []string{`{}`, `{"visitor_template": "not a doc"}`} {
-		g, _, _ := visitorSetup(t, cfg)
+		g, _, d := visitorSetup(t, cfg)
+		d.nina = false
 		if _, err := g.Tool("google_visitor_form", []byte(`{}`)); err == nil || !strings.Contains(err.Error(), "the visitor form is off") {
 			t.Fatalf("%s: %v", cfg, err)
 		}
 		if m := ui(t, g, "GET", "/ui/visitor", ""); !strings.Contains(m["error"].(string), "off") {
 			t.Fatalf("%s: the card: %v", cfg, m)
 		}
+		if d.docs != 0 {
+			t.Fatalf("%s: a Doc was made", cfg)
+		}
+	}
+}
+
+func TestTheTemplateIsTheNinaCollectionsVisitorForm(t *testing.T) {
+	g, _, d := visitorSetup(t, `{}`)
+	m := ui(t, g, "GET", "/ui/visitor", "")
+	if m["on"] != true || m["html"] != template {
+		t.Fatalf("the Doc \"Visitor form\" in her folder \"Nina\": %v (%q)", m, d.seen)
 	}
 }
 
 func TestTheCardSignsAndForgets(t *testing.T) {
-	g, f, kept := visitorSetup(t, visitorCfg)
+	g, f, d := visitorSetup(t, visitorCfg)
 	s, err := g.Tool("google_visitor_form", []byte(`{"fields": {"name": "`+visitorName0+`"}}`))
 	if err != nil || strings.Contains(s, visitorName0) {
 		t.Fatalf("%q %v", s, err)
@@ -163,12 +257,23 @@ func TestTheCardSignsAndForgets(t *testing.T) {
 		t.Fatalf("the card's fields, what she was told filled in: %s %v", fs, m)
 	}
 	m = ui(t, g, "POST", "/ui/visitor/sign", `{"fields": {"name": "`+visitorName0+`", "organisation": "`+visitorOrg+`"}, "signature": "`+pen+`"}`)
-	if m["done"] != true || len(*kept) != 1 {
-		t.Fatalf("signed: %v, kept %d", m, len(*kept))
+	if m["done"] != true || d.docs != 1 {
+		t.Fatalf("signed: %v, Docs made %d", m, d.docs)
 	}
-	k := (*kept)[0]
-	if k[1] != "Visitor form 2026-12-16 15:52:07" || k[2] != "F1" || !strings.Contains(k[0], "Name: "+visitorName0) || !strings.Contains(k[0], `<img src="`+pen) {
-		t.Fatalf("kept: %q %q %.200s", k[1], k[2], k[0])
+	if !strings.Contains(d.uploaded, `"name":"Visitor form 2026-12-16 15:52:07"`) || !strings.Contains(d.uploaded, "Name: "+visitorName0) || !strings.Contains(d.uploaded, `<img src="`+pen) {
+		t.Fatalf("the Doc made from: %.300s", d.uploaded)
+	}
+	want := []string{"GET /files/1AbC_dEf-123456789/export", "GET /files/1AbC_dEf-123456789/export", "GET /files", "POST /files",
+		"POST /upload/files", "GET /files/DOC1/export", "POST /upload/files", "PATCH /files/PDF1", "DELETE /files/DOC1"}
+	if strings.Join(d.seen, ", ") != strings.Join(want, ", ") {
+		t.Fatalf("Drive's calls:\n got  %q\n want %q", d.seen, want)
+	}
+	if d.patched != `fields=id&addParents=VIS&removeParents=ROOT {"name":"Visitor form 2026-12-16 15:52:07"}` || d.deleted != 1 {
+		t.Fatalf("the PDF into the visitors folder %q, the Doc deleted %d", d.patched, d.deleted)
+	}
+	task := f.told[len(f.told)-1]
+	if !strings.HasPrefix(task, "plugin_task ") || !strings.Contains(task, `\"Office\"`) || !strings.Contains(task, "visitor is in the house") {
+		t.Fatalf("her task to tell the staff group: %q", task)
 	}
 	fs, _ = json.Marshal(ui(t, g, "GET", "/ui/visitor", "")["fields"])
 	if strings.Contains(string(fs), visitorName0) {
@@ -185,24 +290,42 @@ func TestTheCardSignsAndForgets(t *testing.T) {
 	}
 }
 
-func TestTheDriveHalfWaitsForTheProbe(t *testing.T) {
-	g, f, _ := visitorSetup(t, visitorCfg)
-	g.visitor.exportHTML, g.visitor.keepPDF = nil, nil
-	if m := ui(t, g, "GET", "/ui/visitor", ""); m["error"] != errVisitorDrive.Error() {
+func TestTheDocIsDeletedWhenThePDFFails(t *testing.T) {
+	g, f, d := visitorSetup(t, visitorCfg)
+	d.fail = "pdf"
+	m := ui(t, g, "POST", "/ui/visitor/sign", `{"fields": {"name": "`+visitorName0+`", "organisation": "`+visitorOrg+`"}, "signature": "`+pen+`"}`)
+	if m["done"] == true || !strings.Contains(fmt.Sprint(m["error"]), "not kept") {
+		t.Fatalf("a PDF that failed is said: %v", m)
+	}
+	if d.deleted != 1 {
+		t.Fatalf("the Doc with the signature left behind (deleted %d): %q", d.deleted, d.seen)
+	}
+	for _, l := range f.told {
+		if strings.HasPrefix(l, "plugin_task") {
+			t.Fatalf("the staff told of a form not kept: %q", l)
+		}
+	}
+}
+
+func TestNoGroupNoTask(t *testing.T) {
+	g, f, _ := visitorSetup(t, `{"visitor_template": "1AbC_dEf-123456789"}`)
+	if m := ui(t, g, "POST", "/ui/visitor/sign", `{"fields": {"name": "`+visitorName0+`", "organisation": "`+visitorOrg+`"}, "signature": "`+pen+`"}`); m["done"] != true {
 		t.Fatalf("%v", m)
 	}
-	if m := ui(t, g, "POST", "/ui/visitor/sign", `{"fields": {}, "signature": "`+pen+`"}`); m["error"] != errVisitorDrive.Error() {
-		t.Fatalf("%v", m)
+	for _, l := range f.told {
+		if strings.HasPrefix(l, "plugin_task") {
+			t.Fatalf("no visitor_group, yet: %q", l)
+		}
 	}
-	if len(f.calls) != 0 {
-		t.Fatalf("something was sent: %q", f.calls)
+	if code, _ := g.UI("POST", "/nina/answer", []byte(`{"id": "visitor-1", "text": "sent"}`)); code != 200 {
+		t.Fatalf("her answer's route: %d", code)
 	}
 }
 
 // The CONTROL: whatever happens on the card (signed, refused, not kept), no field's value is in her log, in what
 // she is told, or in an error the card shows staff.
 func TestTheVisitorIsNeverInHerLog(t *testing.T) {
-	g, f, _ := visitorSetup(t, visitorCfg)
+	g, f, d := visitorSetup(t, visitorCfg)
 	var said []string
 	sign := func(body string) {
 		_, b := g.UI("POST", "/ui/visitor/sign", []byte(body))
@@ -210,13 +333,16 @@ func TestTheVisitorIsNeverInHerLog(t *testing.T) {
 	}
 	g.Tool("google_visitor_form", []byte(`{"fields": {"name": "`+visitorName0+`", "organisation": "`+visitorOrg+`"}}`))
 	full := `{"fields": {"name": "` + visitorName0 + `", "organisation": "` + visitorOrg + `"}, "signature": "` + pen + `"}`
-	sign(`{"fields": {"name": "` + visitorName0 + `"}, "signature": "` + pen + `"}`)                         // a field missing
+	sign(`{"fields": {"name": "` + visitorName0 + `"}, "signature": "` + pen + `"}`)                             // a field missing
 	sign(`{"fields": {"name": "` + visitorName0 + `", "organisation": "` + visitorOrg + `"}, "signature": "x"}`) // no drawing
 	sign(`{"fields": {"name": "` + strings.Repeat(visitorName0, 20) + `", "organisation": "` + visitorOrg + `"}, "signature": "` + pen + `"}`)
-	g.visitor.keepPDF = func(string, string, string) error { return errors.New("Drive: 503") }
+	d.fail = "pdf"
 	sign(full) // not kept
-	g.visitor.keepPDF = nil
-	sign(full) // the Drive half absent
+	d.fail = "doc"
+	sign(full) // no Doc made
+	d.fail = ""
+	sign(full) // kept: her task to tell the staff
+	g.UI("POST", "/nina/answer", []byte(`{"id": "visitor-1", "error": "held"}`))
 	if len(f.logs) < 5 {
 		t.Fatalf("each refusal is in her log: %q", f.logs)
 	}

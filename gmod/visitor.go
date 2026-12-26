@@ -19,18 +19,12 @@ const (
 	pngData      = "data:image/png;base64,"
 )
 
-// errVisitorDrive: the Drive half (the template's export, the signed PDF) is built once the probe has answered
-// whether Drive's HTML import keeps a data: image (s-9e82adeb); until then the card says so and nothing is sent.
-var errVisitorDrive = errors.New("the visitor form's Drive half is not built yet")
-
 // visitor: the form's settings and the fields Nina was told, waiting for the card.
 type visitor struct {
-	template, folder string
+	template, folder string // the settings' Doc and folder ("": the Nina collection's "Visitor form", the folder "Visitors")
+	group            string // visitor_group: the chat group she tells that a visitor is in the house ("": nobody)
 	told             []byte // the tool's fields, as JSON, until the card signs or clears them
-
-	// the Drive half (s-9e82adeb: the six calls); tests set them
-	exportHTML func(template string) (string, error)
-	keepPDF    func(html, name, folder string) error
+	asked            int    // her quiet tasks asked (their ids)
 }
 
 // templateID: a Google Doc's id from its link (…/document/d/ID/…) or the id itself; "" when it is neither.
@@ -230,8 +224,8 @@ func visitorName(at time.Time) string { return "Visitor form " + at.Format("2006
 // visitorForm: the tool. Her screen brings the card up (web/cards.json's tools); fields the visitor already told
 // her wait for it.
 func (g *G) visitorForm(raw func(string) string) (string, error) {
-	if g.visitor.template == "" {
-		return "", errors.New("the visitor form is off: its template (a Google Doc's link) is set on the Google plugin's settings")
+	if _, err := g.visitorTemplateID(); err != nil {
+		return "", err
 	}
 	g.visitor.told = nil
 	if f := strings.TrimSpace(raw("fields")); strings.HasPrefix(f, "{") && len(f) <= 4<<10 {
@@ -252,18 +246,18 @@ func (g *G) UI(method, path string, body []byte) (int, []byte) {
 	case method == "POST" && path == "/ui/visitor/clear":
 		g.visitor.told = nil
 		return 200, []byte(`{"cleared":true}`)
+	case method == "POST" && path == "/nina/answer":
+		return g.answered(body)
 	}
 	return 404, obj("error", "no such card call: "+method+" "+path)
 }
 
 func (g *G) visitorTemplate() (string, []string, error) {
-	if g.visitor.template == "" {
-		return "", nil, errors.New("the visitor form is off: its template is not set")
+	id, err := g.visitorTemplateID()
+	if err != nil {
+		return "", nil, err
 	}
-	if g.visitor.exportHTML == nil {
-		return "", nil, errVisitorDrive
-	}
-	html, err := g.visitor.exportHTML(g.visitor.template)
+	html, err := g.exportTemplate(id)
 	if err != nil {
 		return "", nil, err
 	}
@@ -310,14 +304,12 @@ func (g *G) visitorSign(body []byte) (int, []byte) {
 		g.H.Log("visitor form: " + err.Error()) // its words name a field, never its value
 		return 200, obj("error", err.Error())
 	}
-	if g.visitor.keepPDF == nil {
-		g.H.Log("visitor form: " + errVisitorDrive.Error())
-		return 200, obj("error", errVisitorDrive.Error())
-	}
-	if err := g.visitor.keepPDF(filled, visitorName(at), g.visitor.folder); err != nil {
+	if err := g.keepSigned(filled, visitorName(at)); err != nil {
 		g.H.Log("visitor form: not kept: " + err.Error())
 		return 200, obj("error", "not kept: "+err.Error())
 	}
+	g.H.Log("visitor form: a signed form kept in her Drive")
 	g.visitor.told = nil
+	g.tellStaff()
 	return 200, []byte(`{"done":true}`)
 }

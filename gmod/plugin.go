@@ -13,6 +13,7 @@ type G struct {
 	H Host
 	// the endpoints (tests: a fake's)
 	CalendarURL, TasksURL, GmailURL, SearchURL, DriveURL, DocsURL, YouTubeURL, PhotosURL, PickerURL, PeopleURL string
+	DriveAPI, DriveUploadAPI                                                                                   string            // Drive's REST (the visitor form; "": Google's)
 	CalendarAPI                                                                                                string            // Google Calendar's own API: her calendar's id and zone, for its embed (EmbedURL)
 	embed                                                                                                      string            // her calendar's embed, once known
 	Calendar, List                                                                                             string            // what her tools read and write (its settings)
@@ -52,6 +53,7 @@ func New(h Host) *G {
 		g.YouTubeKey = strings.TrimSpace(d.s("youtube_key"))
 		g.visitor.template = templateID(d.s("visitor_template")) // a link that is no Doc's: the form stays off
 		g.visitor.folder = strings.TrimSpace(d.s("visitor_folder"))
+		g.visitor.group = clip(strings.TrimSpace(d.s("visitor_group")), 80)
 		for _, x := range strings.Split(d.s("playlists"), ",") {
 			if n, id, ok := strings.Cut(x, "="); ok && strings.TrimSpace(n) != "" && strings.TrimSpace(id) != "" {
 				g.Playlists[strings.TrimSpace(n)] = strings.TrimSpace(id)
