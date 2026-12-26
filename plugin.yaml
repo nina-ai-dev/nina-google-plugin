@@ -4,7 +4,8 @@
 name: google-services
 kind: full
 category: services/google
-version: 0.19.0
+targets: [host, android]   # the devices it is deployed on (nina-live market/targets.go): computers and Android
+version: 0.19.5
 line: "Google: one search across your Gmail, Drive, Calendar and Chat; her Calendar, Tasks and Gmail (through Google's MCP servers), YouTube on her screen, photos into her albums"
 domains: [agenda]               # domains/<pkg>; images in domains/images.golden
 composed_in: [devices, workspaces/live/domains]   # nina-narratives
@@ -111,8 +112,8 @@ module:                         # a WASM module in Nina's own process, on her co
       description: "Nina's agenda: a list's open items."
       input_schema: {"properties": {"id": {"description": "the list", "type": "string"}}, "required": ["id"], "type": "object"}
     - name: nina_agenda_events
-      description: "Nina's agenda: a calendar's coming events."
-      input_schema: {"properties": {"days": {"description": "how many days", "type": "string"}, "id": {"description": "the calendar", "type": "string"}, "n": {"description": "how many", "type": "string"}}, "required": ["id"], "type": "object"}
+      description: "Nina's agenda: a calendar's coming events: Events in words, Dated the same with start, end (RFC 3339 in her zone; all-day: dates, end exclusive) and all_day."
+      input_schema: {"properties": {"days": {"description": "how many days", "type": "string"}, "from": {"description": "YYYY-MM-DD: from that day's start (default: now)", "type": "string"}, "id": {"description": "the calendar", "type": "string"}, "n": {"description": "how many", "type": "string"}}, "required": ["id"], "type": "object"}
     - name: nina_agenda_add
       description: "Nina's agenda: an item on a list (her rules decided it)."
       input_schema: {"properties": {"due": {"description": "YYYY-MM-DD", "type": "string"}, "id": {"description": "the list", "type": "string"}, "note": {"description": "her mark", "type": "string"}, "summary": {"description": "the item", "type": "string"}}, "required": ["id", "summary"], "type": "object"}
@@ -122,6 +123,9 @@ module:                         # a WASM module in Nina's own process, on her co
     - name: nina_agenda_unevent
       description: "Nina's agenda: one of her own events off a calendar, by words of its title (her rules decided it): only one with her mark and nobody invited; else left, and why (theirs, shared, unclear)."
       input_schema: {"properties": {"day": {"description": "YYYY-MM-DD, when said", "type": "string"}, "id": {"description": "the calendar", "type": "string"}, "note": {"description": "her mark", "type": "string"}, "words": {"description": "words of its title", "type": "string"}}, "required": ["id", "words"], "type": "object"}
+    - name: nina_agenda_unevent_check
+      description: "Nina's agenda: what nina_agenda_unevent would do, doing nothing: the same event by words of its title, and why it would be left (theirs, shared, unclear, repeating, readonly); nothing is removed."
+      input_schema: {"properties": {"day": {"description": "YYYY-MM-DD, when said", "type": "string"}, "id": {"description": "the calendar", "type": "string"}, "note": {"description": "her mark", "type": "string"}, "which": {"description": "a repeating event: this (one occurrence) or all", "type": "string"}, "words": {"description": "words of its title", "type": "string"}}, "required": ["id", "words"], "type": "object"}
     - name: nina_agenda_event
       description: "Nina's agenda: an event in a calendar, local times \"YYYY-MM-DD HH:MM:SS\" (her rules decided it)."
       input_schema: {"properties": {"end": {"description": "its end", "type": "string"}, "id": {"description": "the calendar", "type": "string"}, "note": {"description": "her mark", "type": "string"}, "start": {"description": "its start", "type": "string"}, "summary": {"description": "its title", "type": "string"}}, "required": ["id", "summary", "start", "end"], "type": "object"}

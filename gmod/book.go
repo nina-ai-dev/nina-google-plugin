@@ -425,7 +425,6 @@ func choose(hs []Heard, arg, what string) (string, bool) {
 	if at < 0 {
 		return "", false
 	}
-	const hexd = "0123456789abcdef"
 	var opts []string // each option's JSON, by the module's own builder (no encoding/json in the module: go.yml)
 	for _, c := range hs[at].Meant {
 		list := make([]string, len(hs))
@@ -439,19 +438,54 @@ func choose(hs []Heard, arg, what string) (string, bool) {
 				list[i] = h.Said
 			}
 		}
-		h := uint32(2166136261) // FNV-1a of its address: the option's id (crypto would link os into the module)
-		for _, x := range []byte(canon(c.Address)) {
-			h = (h ^ uint32(x)) * 16777619
-		}
-		id := []byte("g-")
-		for k := 28; k >= 0; k -= 4 {
-			id = append(id, hexd[h>>uint(k)&15])
-		}
-		opts = append(opts, string(obj("id", string(id), "label", or(c.Name, c.Address), "detail", c.Address,
+		opts = append(opts, string(obj("id", optionID(c.Address), "label", or(c.Name, c.Address), "detail", c.Address,
 			"args=", string(obj(arg, strings.Join(list, ", "))))))
 	}
 	b := obj("choose=", string(obj("options=", "["+strings.Join(opts, ",")+"]",
 		"what", what+": "+strconv.Quote(hs[at].Said)+" is not in the person's contacts; which of them did they mean")))
+	return string(b), true
+}
+
+// optionID: an option's id, FNV-1a of its address (crypto would link os into the module).
+func optionID(address string) string {
+	const hexd = "0123456789abcdef"
+	h := uint32(2166136261)
+	for _, x := range []byte(canon(address)) {
+		h = (h ^ uint32(x)) * 16777619
+	}
+	id := []byte("g-")
+	for k := 28; k >= 0; k -= 4 {
+		id = append(id, hexd[h>>uint(k)&15])
+	}
+	return string(id)
+}
+
+// pick: a name where an address goes (a mail, an invitation, a share to Erin) is the person's to choose among that
+// contact's addresses, never hers (nina-narratives ontology/behavior/reach; nina-live core/pick.go): a choose answer
+// that says pick {channel: by_mail, subject: person}, each option the list (arg) with one of the addresses the book
+// has for the name in its place. Her host asks her rules: several, a card; one, taken without asking; none, she says
+// so. False: every one said is an address (the book's check goes on).
+func (g *G) pick(said []string, arg, what string) (string, bool) {
+	at := -1
+	for i, e := range said {
+		if !isAddr(normAddr(e)) && !addressLike(e) {
+			at = i
+			break
+		}
+	}
+	if at < 0 {
+		return "", false
+	}
+	cs, _ := g.Find(said[at])
+	var opts []string
+	for _, c := range cs {
+		list := append([]string(nil), said...)
+		list[at] = c.Address
+		opts = append(opts, string(obj("id", optionID(c.Address), "label", or(c.Name, c.Address), "detail", c.Address,
+			"args=", string(obj(arg, strings.Join(list, ", "))))))
+	}
+	b := obj("choose=", string(obj("pick=", string(obj("channel", "by_mail", "subject", "person")),
+		"options=", "["+strings.Join(opts, ",")+"]", "what", what+": which address of "+said[at])))
 	return string(b), true
 }
 

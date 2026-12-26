@@ -317,7 +317,8 @@ func setup(t *testing.T) (*G, *fake, *[]string) {
 	}
 	f.tools[CalendarURL+" list_events"] = func(a map[string]any) (any, error) {
 		return map[string]any{"events": []any{
-			map[string]any{"id": "e1", "summary": "Dentist", "location": "Str. Mare 1", "start": map[string]any{"dateTime": "2026-12-07T08:00:00Z"}},
+			map[string]any{"id": "e1", "summary": "Dentist", "location": "Str. Mare 1", "start": map[string]any{"dateTime": "2026-12-07T08:00:00Z"},
+				"end": map[string]any{"dateTime": "2026-12-07T09:00:00Z"}},
 			map[string]any{"id": "e2", "summary": "Holiday", "start": map[string]any{"date": "2026-12-08"}}}}, nil
 	}
 	f.tools[GmailURL+" search_threads"] = func(a map[string]any) (any, error) {
@@ -371,7 +372,11 @@ func TestItsToolsAnswerAsTheProcessDid(t *testing.T) {
 		{"nina_agenda_names", `{}`, `{"Lists":[{"ID":"L1","Name":"My Tasks"},{"ID":"L2","Name":"Groceries"}],"Calendars":[{"ID":"primary","Name":"Google Calendar"}]}`},
 		{"nina_agenda_items", `{"id":"L2"}`, `{"Items":["milk","bread"]}`},
 		{"nina_agenda_items", `{"id":"L1"}`, `{"Items":[]}`},
-		{"nina_agenda_events", `{"id":"primary","days":2}`, `{"Events":["Mon 10:00 Dentist (Str. Mare 1)","Tue (all day) Holiday"]}`},
+		{"nina_agenda_events", `{"id":"primary","days":2}`, `{"Events":["Mon 10:00 Dentist (Str. Mare 1)","Tue (all day) Holiday"],"Dated":[` +
+			`{"start":"2026-12-07T10:00:00+02:00","end":"2026-12-07T11:00:00+02:00","all_day":false,"summary":"Dentist","location":"Str. Mare 1"},` +
+			`{"start":"2026-12-08","end":"2026-12-09","all_day":true,"summary":"Holiday","location":""}]}`},
+		{"nina_agenda_events", `{"id":"primary","from":"2026-11-30","days":7,"n":50}`, `{"Events":[`}, // a week of her Calendar panel, a past one
+		{"nina_agenda_events", `{"id":"primary","from":"30.11.2026"}`, `error: nina_agenda_events: "30.11.2026": from is a date, YYYY-MM-DD`},
 		{"nina_agenda_event", `{"id":"primary","summary":"Tea","start":"2026-12-06 17:00:00","end":"2026-12-06 18:00:00"}`, `{}`},
 		{"nina_videos_search", `{"words":"cats","n":3}`, `{"videos":[{"id":"v1","title":"Cats \"live\"","channel":"Ch"}]}`},
 		{"nina_videos_playlist", `{"name":"morning music"}`, `{"id":"PLm","title":"morning music"}`},
@@ -393,6 +398,7 @@ func TestItsToolsAnswerAsTheProcessDid(t *testing.T) {
 	}
 	calls := strings.Join(f.calls, "\n")
 	for _, want := range []string{
+		`list_events {"startTime":"2026-11-30T00:00:00","endTime":"2026-12-07T00:00:00","orderBy":"startTime","pageSize":50,"timeZone":"Europe/Bucharest"}`,                 // from a day's start
 		`list_events {"startTime":"2026-12-05T16:30:00","endTime":"2026-12-09T00:00:00","orderBy":"startTime","pageSize":50,"timeZone":"Europe/Bucharest"} Bearer at1 true`, // whole days: to the end of the third day ahead
 		`create_event {"summary":"Tea","startTime":"2026-12-06T17:00:00","endTime":"2026-12-06T18:00:00","notificationLevel":"NONE","timeZone":"Europe/Bucharest","description":"(set by Nina)"}`,
 		`list_tasks {"filter":{"taskListId":"L2","state":"UNCOMPLETED"},"pageSize":100}`, // its settings' list, by title
@@ -506,7 +512,7 @@ func TestHerDeedsOnTheDesk(t *testing.T) {
 			"no one invited: several events have those words: Dentist (2026-12-07 10:00); Holiday (2026-12-08). Ask the person which one, then call again with its day (day YYYY-MM-DD)"},
 		{"google_calendar_invite", `{"event":"i","day":"2026-12-08","emails":"ana@example.org"}`, "invited to Holiday (2026-12-08): ana@example.org"},
 		{"google_calendar_invite", `{"event":"yoga","emails":"ana@example.org"}`, `no one invited: no event with "yoga" in the next 60 days`},
-		{"google_calendar_invite", `{"event":"dentist","emails":"Ana"}`, `error: google_calendar_invite: "Ana" is not an address`},
+		{"google_calendar_invite", `{"event":"dentist","emails":"Ana"}`, `{"choose":{"pick":{"channel":"by_mail","subject":"person"},"options":[{"id":"g-`},
 		{"google_calendar_invite", `{"event":"dentist"}`, "error: google_calendar_invite: emails:"},
 		{"google_doc_write", `{"title":"Packing list","text":"socks\ntea"}`, "written in the person's Drive: Packing list\n  id n1\n  https://docs/n1"},
 		{"google_doc_write", `{"title":"Packing list"}`, "error: google_doc_write: title and text"},
@@ -643,6 +649,13 @@ func TestHerAgendaTakesOnlyHerOwnEventOff(t *testing.T) {
 		{`{"id":"primary","words":"yoga"}`, `{"left":"unclear"}`},
 		{`{"id":"primary"}`, "error: nina_agenda_unevent: words: words of the event's title"},
 	} {
+		chk, err := g.Tool("nina_agenda_unevent_check", []byte(c.args)) // its check first: the same answer, nothing removed
+		if err != nil {
+			chk = "error: " + strings.Replace(err.Error(), "nina_agenda_unevent_check", "nina_agenda_unevent", 1)
+		}
+		if chk != c.want {
+			t.Errorf("nina_agenda_unevent_check %s:\n got %q\nwant %q", c.args, chk, c.want)
+		}
 		got, err := g.Tool("nina_agenda_unevent", []byte(c.args))
 		if err != nil {
 			got = "error: " + err.Error()
@@ -872,6 +885,13 @@ func TestRemovingHerEventAsGoogleAnswersIt(t *testing.T) {
 		{`{"id":"primary","words":"yoga","day":"2026-12-08"}`, `{"event":"Yoga (2026-12-08 09:00)","scope":"one"}`},
 		{`{"id":"mine@group.calendar.google.com","words":"yoga","which":"all"}`, `{"event":"Yoga (2026-12-08 09:00); Yoga (2026-12-15 09:00)","scope":"all"}`},
 	} {
+		chk, err := g.Tool("nina_agenda_unevent_check", []byte(c.args)) // its check first: the same answer, nothing removed
+		if err != nil {
+			chk = "error: " + strings.Replace(err.Error(), "nina_agenda_unevent_check", "nina_agenda_unevent", 1)
+		}
+		if chk != c.want {
+			t.Errorf("nina_agenda_unevent_check %s:\n got %q\nwant %q", c.args, chk, c.want)
+		}
 		got, err := g.Tool("nina_agenda_unevent", []byte(c.args))
 		if err != nil {
 			got = "error: " + err.Error()
@@ -1116,5 +1136,113 @@ func TestHerTasksPanelsTools(t *testing.T) {
 		if strings.HasPrefix(c, "complete_task") || strings.HasPrefix(c, "create_task") {
 			t.Errorf("CONTROL: %s", c)
 		}
+	}
+}
+
+// Her calendar's name under her Calendar panel, as Google's embed heads it (the user, 2026-12-18: "show her name"): the
+// name given the calendar; a calendar named only by its address, the account's own name. CONTROL: neither read, "Google
+// Calendar", and read again the next time.
+func TestHerCalendarsNameIsGoogles(t *testing.T) {
+	cal, me := `{"id":"pero@example.org","summary":"Invented Pero"}`, `{"names":[{"displayName":"Invented Owner"}]}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/calapi/users/me/calendarList/primary":
+			w.Write([]byte(cal))
+		case "/people/people/me":
+			w.Write([]byte(me))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	for _, c := range []struct{ cal, me, want string }{
+		{`{"id":"pero@example.org","summary":"Invented Pero"}`, me, "Invented Pero"},
+		{`{"id":"pero@example.org","summary":"pero@example.org","summaryOverride":"Invented Home"}`, me, "Invented Home"},
+		{`{"id":"pero@example.org","summary":"pero@example.org"}`, me, "Invented Owner"},
+		{`{"id":"pero@example.org","summary":"pero@example.org"}`, `{}`, "Google Calendar"},
+	} {
+		g, _, _ := setup(t)
+		g.CalendarAPI, g.PeopleURL = srv.URL+"/calapi", srv.URL+"/people"
+		cal, me = c.cal, c.me
+		if got := g.CalendarName(); got != c.want {
+			t.Errorf("%s / %s: %q, want %q", c.cal, c.me, got, c.want)
+		}
+		if c.want == "Google Calendar" {
+			me = `{"names":[{"displayName":"Invented Later"}]}`
+			if got := g.CalendarName(); got != "Invented Later" {
+				t.Errorf("CONTROL: not read again: %q", got)
+			}
+		}
+	}
+}
+
+// A name where an address goes is the person's to choose among the addresses the book has for it (a pick: nina-live
+// core/pick.go asks her rules): a choose that says pick by_mail, each option the call's list with one address in the
+// name's place; one address is a pick of one, no one a pick of none. CONTROLS: nothing is drafted, invited or shared
+// before the choice; an address said aloud ("ana at example dot org") is an address, not a name.
+func TestANameIsAPickOfTheirAddresses(t *testing.T) {
+	g, f, _ := setup(t)
+	drafted := 0
+	f.tools[GmailURL+" create_draft"] = func(map[string]any) (any, error) { drafted++; return map[string]any{"id": "dr1"}, nil }
+	type pick struct {
+		Choose struct {
+			What    string
+			Pick    struct{ Channel, Subject string }
+			Options []struct {
+				ID, Label, Detail string
+				Args              map[string]string
+			}
+		}
+	}
+	of := func(name, args string) pick {
+		t.Helper()
+		got, err := g.Tool(name, []byte(args))
+		var p pick
+		if err != nil || json.Unmarshal([]byte(got), &p) != nil || p.Choose.Pick.Channel != "by_mail" || p.Choose.Pick.Subject != "person" {
+			t.Fatalf("%s %s: not a pick: %q %v", name, args, got, err)
+		}
+		return p
+	}
+	if p := of("nina_mail_draft", `{"to":"Example","body":"Hi"}`); len(p.Choose.Options) != 2 || p.Choose.Options[0].Args["to"] == p.Choose.Options[1].Args["to"] ||
+		!strings.Contains(p.Choose.What, "which address of Example") {
+		t.Errorf("several: %+v", p)
+	}
+	if p := of("google_calendar_invite", `{"event":"dentist","emails":"bo@example.org, Pat"}`); len(p.Choose.Options) != 1 ||
+		p.Choose.Options[0].Args["emails"] != "bo@example.org, pat.rivers@gmail.com" {
+		t.Errorf("one, in a list: %+v", p)
+	}
+	if p := of("google_doc_share", `{"id":"n1","email":"Zed"}`); len(p.Choose.Options) != 0 {
+		t.Errorf("no one: %+v", p)
+	}
+	if drafted != 0 || strings.Contains(strings.Join(f.calls, "\n"), "share_file") || strings.Contains(strings.Join(f.calls, "\n"), "patch") {
+		t.Errorf("CONTROL: done before the choice: drafted %d, %v", drafted, f.calls)
+	}
+	if got, err := g.Tool("google_calendar_invite", []byte(`{"event":"holiday","emails":"ana at example dot org"}`)); err != nil || !strings.HasPrefix(got, "invited to Holiday") {
+		t.Errorf("CONTROL: an address said aloud: %q %v", got, err)
+	}
+}
+
+// Her lines never carry Google's error (her screens show them: the user, 2026-12-18, "we don't need API error in the
+// user interface"): a read that failed is "not read just now", its error in her log. CONTROL: a read that works is
+// told as before.
+func TestHerLinesCarryNoGoogleError(t *testing.T) {
+	g, f, _ := setup(t)
+	f.tools[CalendarURL+" list_events"] = func(map[string]any) (any, error) {
+		return nil, errors.New("Post: dial tcp: lookup calendarmcp.googleapis.com: no such host")
+	}
+	var cal string
+	for _, l := range g.Lines() {
+		if l[0] == "google_calendar" {
+			cal = l[1]
+		}
+		if strings.Contains(l[1], "no such host") || strings.Contains(l[1], "dial tcp") {
+			t.Errorf("Google's error in her line: %q", l[1])
+		}
+	}
+	if cal != "calendar: not read just now" {
+		t.Errorf("the calendar's line: %q", cal)
+	}
+	if !strings.Contains(strings.Join(f.logs, "\n"), "no such host") {
+		t.Errorf("the error not in her log: %v", f.logs)
 	}
 }
