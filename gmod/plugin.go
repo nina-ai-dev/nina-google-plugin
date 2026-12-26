@@ -53,7 +53,6 @@ func New(h Host) *G {
 		g.YouTubeKey = strings.TrimSpace(d.s("youtube_key"))
 		g.visitor.template = templateID(d.s("visitor_template")) // a link that is no Doc's: the form stays off
 		g.visitor.folder = strings.TrimSpace(d.s("visitor_folder"))
-		g.visitor.group = clip(strings.TrimSpace(d.s("visitor_group")), 80)
 		for _, x := range strings.Split(d.s("playlists"), ",") {
 			if n, id, ok := strings.Cut(x, "="); ok && strings.TrimSpace(n) != "" && strings.TrimSpace(id) != "" {
 				g.Playlists[strings.TrimSpace(n)] = strings.TrimSpace(id)

@@ -209,18 +209,15 @@ func (g *G) keepSigned(html, name string) (err error) {
 	return err
 }
 
-// tellStaff: after a signing, her quiet task: one short, polite word to the staff group that a visitor is in the
-// house. Nothing of the visitor is in it; chat_send is hers, so her rules and her gate decide as for any message.
+// tellStaff: after a signing, her quiet task: one plain line to each of her groups (the chats the person chose on
+// her WhatsApp card) that a visitor arrived; never who, nor anything of the form.
 func (g *G) tellStaff() {
-	if g.visitor.group == "" {
-		return
-	}
 	g.visitor.asked++
 	now, _ := g.clock()
-	goal := "Send this message, exactly as written, to the group \"" + g.visitor.group + "\": \"" + staffLine(now) +
-		"\" Nothing else is to be done."
+	goal := "Send this message, exactly as written, to each of your groups (every group the person chose for you; " +
+		"find them in your contacts), one message to each: \"" + staffLine(now) + "\" Nothing else is to be done."
 	if err := g.H.Tell("plugin_task", obj("id", "visitor-"+strconv.Itoa(g.visitor.asked), "goal", goal)); err != nil {
-		g.H.Log("visitor form: the staff group not told: " + err.Error())
+		g.H.Log("visitor form: her groups not told: " + err.Error())
 	}
 }
 
@@ -233,9 +230,9 @@ func staffLine(now time.Time) string {
 func (g *G) answered(body []byte) (int, []byte) {
 	d := doc{g.H, body}
 	if e := d.s("error"); e != "" {
-		g.H.Log("visitor form: the staff group not told (" + d.s("id") + "): " + clip(e, 200))
+		g.H.Log("visitor form: her groups not told (" + d.s("id") + "): " + clip(e, 200))
 	} else {
-		g.H.Log("visitor form: her task to tell the staff group ended (" + d.s("id") + ")")
+		g.H.Log("visitor form: her task to tell her groups ended (" + d.s("id") + ")")
 	}
 	return 200, []byte(`{"ok":true}`)
 }

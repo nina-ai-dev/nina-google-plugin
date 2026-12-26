@@ -206,7 +206,7 @@ func visitorSetup(t *testing.T, cfg string) (*G, *fake, *drive) {
 	return g, f, d
 }
 
-const visitorCfg = `{"visitor_template": "https://docs.google.com/document/d/1AbC_dEf-123456789/edit", "visitor_group": "Office"}`
+const visitorCfg = `{"visitor_template": "https://docs.google.com/document/d/1AbC_dEf-123456789/edit"}`
 
 func ui(t *testing.T, g *G, method, path, body string) map[string]any {
 	t.Helper()
@@ -273,7 +273,7 @@ func TestTheCardSignsAndForgets(t *testing.T) {
 		t.Fatalf("the PDF into the visitors folder %q, the Doc deleted %d", d.patched, d.deleted)
 	}
 	task := f.told[len(f.told)-1]
-	if !strings.HasPrefix(task, "plugin_task ") || !strings.Contains(task, `\"Office\"`) || !strings.Contains(task, `\"Visitor arrived at 15:52. Please be polite.\"`) {
+	if !strings.HasPrefix(task, "plugin_task ") || !strings.Contains(task, "each of your groups") || !strings.Contains(task, `\"Visitor arrived at 15:52. Please be polite.\"`) {
 		t.Fatalf("her task to tell the staff group: %q", task)
 	}
 	fs, _ = json.Marshal(ui(t, g, "GET", "/ui/visitor", "")["fields"])
@@ -308,14 +308,16 @@ func TestTheDocIsDeletedWhenThePDFFails(t *testing.T) {
 	}
 }
 
-func TestNoGroupNoTask(t *testing.T) {
-	g, f, _ := visitorSetup(t, `{"visitor_template": "1AbC_dEf-123456789"}`)
-	if m := ui(t, g, "POST", "/ui/visitor/sign", `{"fields": {"name": "`+visitorName0+`", "organisation": "`+visitorOrg+`"}, "signature": "`+pen+`"}`); m["done"] != true {
-		t.Fatalf("%v", m)
+// A form not kept tells nobody: her groups hear of a visitor only once the signed form is in her Drive.
+func TestNotKeptNoTask(t *testing.T) {
+	g, f, d := visitorSetup(t, visitorCfg)
+	d.fail = "pdf"
+	if m := ui(t, g, "POST", "/ui/visitor/sign", `{"fields": {"name": "`+visitorName0+`", "organisation": "`+visitorOrg+`"}, "signature": "`+pen+`"}`); m["done"] == true {
+		t.Fatalf("kept, though its PDF failed: %v", m)
 	}
 	for _, l := range f.told {
 		if strings.HasPrefix(l, "plugin_task") {
-			t.Fatalf("no visitor_group, yet: %q", l)
+			t.Fatalf("not kept, yet her groups told: %q", l)
 		}
 	}
 	if code, _ := g.UI("POST", "/nina/answer", []byte(`{"id": "visitor-1", "text": "sent"}`)); code != 200 {

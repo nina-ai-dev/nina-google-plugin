@@ -22,7 +22,6 @@ const (
 // visitor: the form's settings and the fields Nina was told, waiting for the card.
 type visitor struct {
 	template, folder string // the settings' Doc and folder ("": the Nina collection's "Visitor form", the folder "Visitors")
-	group            string // visitor_group: the chat group she tells that a visitor is in the house ("": nobody)
 	told             []byte // the tool's fields, as JSON, until the card signs or clears them
 	asked            int    // her quiet tasks asked (their ids)
 }
