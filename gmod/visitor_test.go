@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -350,5 +351,31 @@ func TestTheVisitorIsNeverInHerLog(t *testing.T) {
 		if strings.Contains(line, "Ada") || strings.Contains(line, visitorOrg) {
 			t.Fatalf("the visitor in her log, her telling or the card's error: %q", line)
 		}
+	}
+}
+
+// The office's template of 2026-12-26 (a dummy notice, testdata/visitor-gdpr.html): {{visitor_name}} is the
+// visitor's one field; {{visit_date}} is hers, and the pen goes at {{visitor_signature}}.
+func TestTheOfficesTemplate(t *testing.T) {
+	b, err := os.ReadFile("testdata/visitor-gdpr.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	names, err := Placeholders(string(b))
+	if err != nil || strings.Join(names, ",") != "visitor_name" {
+		t.Fatalf("the card's fields: %q %v", names, err)
+	}
+	out, err := FillForm(string(b), map[string]string{"visitor_name": visitorName0}, pen, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`<td class="field-value">` + visitorName0 + `</td>`, `<td class="field-value">2026-12-16</td>`,
+		`<td class="sig-line" colspan="3"><img src="` + pen} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q", want)
+		}
+	}
+	if strings.Contains(out, "{{") || strings.Count(out, `<img src="`) != 1 {
+		t.Fatalf("a placeholder left, or the pen twice")
 	}
 }

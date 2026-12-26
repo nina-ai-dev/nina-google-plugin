@@ -45,8 +45,19 @@ func templateID(s string) string {
 	return s
 }
 
+// role: what a placeholder is when it is not a field: "date", "time" or "signature", by its name or its last word
+// ({{visit_date}}, {{visitor_signature}}: the office's template of 2026-12-26); "" a field the visitor fills in.
+func role(name string) string {
+	for _, r := range []string{"date", "time", "signature"} {
+		if name == r || strings.HasSuffix(name, "_"+r) {
+			return r
+		}
+	}
+	return ""
+}
+
 // hers: the placeholders she fills herself, not fields of the card.
-func hers(name string) bool { return name == "date" || name == "time" || name == "signature" }
+func hers(name string) bool { return role(name) != "" }
 
 // placeholder: the name inside {{ }} as the card asks for it ("" when it is not one: Google split it with formatting).
 func placeholder(in string) string {
@@ -191,7 +202,8 @@ func FillForm(html string, fields map[string]string, signature string, at time.T
 		}
 		e := a + 2 + strings.Index(rest[a+2:], "}}") // Placeholders checked each closes
 		b.WriteString(rest[:a])
-		switch n := placeholder(rest[a+2 : e]); n {
+		n := placeholder(rest[a+2 : e])
+		switch role(n) {
 		case "date":
 			b.WriteString(at.Format("2006-01-02"))
 		case "time":

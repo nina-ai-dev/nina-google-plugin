@@ -85,9 +85,10 @@ class NinaVisitorCard extends Base {
     const date = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`, time = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
     const doc = this.html.replace(/\{\{([^{}]*)\}\}/g, (_, raw) => {
       const n = raw.trim().toLowerCase().replace(/ /g, "_");
-      if (n === "date") return date;
-      if (n === "time") return time;
-      if (n === "signature") return "<i>(your signature)</i>";
+      const role = ["date", "time", "signature"].find((r) => n === r || n.endsWith("_" + r)); // gmod role(): {{visit_date}} too
+      if (role === "date") return date;
+      if (role === "time") return time;
+      if (role === "signature") return "<i>(your signature)</i>";
       return v[n] ? esc(v[n]) : `<span style="background:#ffe9a8">${esc(label(n))}</span>`;
     });
     this.root.querySelector("iframe").srcdoc = doc;
